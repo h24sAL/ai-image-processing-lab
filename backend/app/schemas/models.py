@@ -91,6 +91,7 @@ class CandidatePipelineSchema(BaseModel):
 class CompareRequest(BaseModel):
     image_base64: str
     candidates: list[CandidatePipelineSchema]
+    keep_intermediates: bool = False
 
 
 class CandidateResultSchema(BaseModel):
@@ -129,6 +130,8 @@ class OptimizeRequest(BaseModel):
     seed: int = 42
     save_experiment: bool = True
     experiment_name: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    notes: str | None = None
     include_ai: bool = True
     natural_language_goal: str | None = None
     preview_max_side: int | None = Field(default=512, ge=64, le=4096)
@@ -204,6 +207,10 @@ class OptimizeResponse(BaseModel):
     preview_max_side: int | None = None
     full_res_refined: bool = False
     used_ground_truth: bool = False
+    budget_history: list[dict[str, Any]] = Field(default_factory=list)
+    search_backend: str = "precomputed"
+    total_budget: int = 0
+    elapsed_ms: float = 0.0
 
 
 class AnalyzeImageRequest(BaseModel):
@@ -249,6 +256,13 @@ class ExperimentCreateRequest(BaseModel):
     pareto_front: list[str] = Field(default_factory=list)
     best_by_weighted_score: str | None = None
     notes: str | None = None
+    tags: list[str] = Field(default_factory=list)
+
+
+class ExperimentPatchRequest(BaseModel):
+    name: str | None = None
+    notes: str | None = None
+    tags: list[str] | None = None
 
 
 class ExperimentSummarySchema(BaseModel):
@@ -262,6 +276,8 @@ class ExperimentSummarySchema(BaseModel):
     candidate_count: int = 0
     pareto_front: list[str] = Field(default_factory=list)
     image_hash: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    notes: str = ""
 
 
 class GroundTruthEvaluateRequest(BaseModel):

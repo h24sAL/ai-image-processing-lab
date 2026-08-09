@@ -1,6 +1,11 @@
 import { useMemo } from "react";
-import type { GoalDefinition, OptimizeResponse } from "../types";
+import type {
+  GoalDefinition,
+  OptimizeProgressEvent,
+  OptimizeResponse,
+} from "../types";
 import { AIInsightPanel } from "./AIInsightPanel";
+import { BudgetChart } from "./BudgetChart";
 import { ParetoChart } from "./ParetoChart";
 import { toDataUrl } from "../api";
 
@@ -14,7 +19,10 @@ interface Props {
   previewMaxSide: number;
   fullResRefine: boolean;
   groundTruthPreview: string | null;
+  tagsText: string;
+  notes: string;
   busy: boolean;
+  progress: OptimizeProgressEvent | null;
   result: OptimizeResponse | null;
   onGoalChange: (goalId: string) => void;
   onStrategyChange: (strategy: "grid" | "random" | "bayesian") => void;
@@ -24,6 +32,8 @@ interface Props {
   onPreviewMaxSideChange: (value: number) => void;
   onFullResRefineChange: (value: boolean) => void;
   onGroundTruthFile: (file: File | null) => void;
+  onTagsChange: (value: string) => void;
+  onNotesChange: (value: string) => void;
   onParseGoal: () => void;
   onAnalyze: () => void;
   onApplySuggestion: () => void;
@@ -41,7 +51,10 @@ export function OptimizationPanel({
   previewMaxSide,
   fullResRefine,
   groundTruthPreview,
+  tagsText,
+  notes,
   busy,
+  progress,
   result,
   onGoalChange,
   onStrategyChange,
@@ -51,6 +64,8 @@ export function OptimizationPanel({
   onPreviewMaxSideChange,
   onFullResRefineChange,
   onGroundTruthFile,
+  onTagsChange,
+  onNotesChange,
   onParseGoal,
   onAnalyze,
   onApplySuggestion,
@@ -78,6 +93,8 @@ export function OptimizationPanel({
       return acc;
     }, {});
   }, [goals]);
+
+  const budgetHistory = result?.budget_history ?? progress?.budget_history ?? [];
 
   return (
     <section className="panel panel--wide">
@@ -138,7 +155,7 @@ export function OptimizationPanel({
             >
               <option value="random">Random Search</option>
               <option value="grid">Grid Search</option>
-              <option value="bayesian">Bayesian (explore + refine)</option>
+              <option value="bayesian">Bayesian (scikit-optimize)</option>
             </select>
           </label>
 
@@ -172,6 +189,24 @@ export function OptimizationPanel({
               onChange={(e) => onFullResRefineChange(e.target.checked)}
             />
             Full-res refine top candidates
+          </label>
+
+          <label className="field">
+            Experiment Tags
+            <input
+              value={tagsText}
+              placeholder="noise, ocr, defect"
+              onChange={(e) => onTagsChange(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            Memo / Notes
+            <textarea
+              rows={2}
+              value={notes}
+              placeholder="実験メモ（何を試したか）"
+              onChange={(e) => onNotesChange(e.target.value)}
+            />
           </label>
 
           <label className="field">
@@ -211,12 +246,18 @@ export function OptimizationPanel({
           </div>
 
           <button type="button" className="primary" disabled={busy} onClick={onRun}>
-            Run Optimization
+            {busy ? "Searching…" : "Run Optimization"}
           </button>
         </div>
 
         <div className="optimize-results">
-          {!result && <p className="muted">最適化を実行すると候補と Pareto Front が表示されます。</p>}
+          {(busy || budgetHistory.length > 0) && (
+            <BudgetChart history={budgetHistory} progress={progress} />
+          )}
+
+          {!result && !busy && (
+            <p className="muted">最適化を実行すると候補と Pareto Front が表示されます。</p>
+          )}
           {result && (
             <>
               <div className="optimize-summary">
@@ -229,14 +270,13 @@ export function OptimizationPanel({
                   <dd>{result.trials_evaluated}</dd>
                 </div>
                 <div>
-                  <dt>Preview</dt>
-                  <dd>{result.preview_max_side ?? "full"}</dd>
+                  <dt>Backend</dt>
+                  <dd className="mono">{result.search_backend ?? "-"}</dd>
                 </div>
                 <div>
-                  <dt>GT / Refine</dt>
+                  <dt>Budget</dt>
                   <dd>
-                    {result.used_ground_truth ? "GT" : "-"} /{" "}
-                    {result.full_res_refined ? "yes" : "no"}
+                    {result.total_budget ?? "-"} / {(result.elapsed_ms ?? 0).toFixed(0)} ms
                   </dd>
                 </div>
               </div>

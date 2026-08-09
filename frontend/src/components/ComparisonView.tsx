@@ -1,3 +1,4 @@
+import { useMemo, useState } from "react";
 import type { CompareResponse, PipelineRunResponse } from "../types";
 import { toDataUrl } from "../api";
 import { formatMetric } from "../utils/pipeline";
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export function ComparisonView({ originalBase64, runResult, compareResult }: Props) {
+  const [abStep, setAbStep] = useState(0);
   const cards: {
     title: string;
     image: string | null;
@@ -83,6 +85,71 @@ export function ComparisonView({ originalBase64, runResult, compareResult }: Pro
           </div>
         </div>
       )}
+
+      {compareResult && compareResult.candidates.length >= 2 && (
+        <IntermediateAB
+          originalBase64={originalBase64}
+          compareResult={compareResult}
+          step={abStep}
+          onStepChange={setAbStep}
+        />
+      )}
     </section>
+  );
+}
+
+function IntermediateAB({
+  originalBase64,
+  compareResult,
+  step,
+  onStepChange,
+}: {
+  originalBase64: string | null;
+  compareResult: CompareResponse;
+  step: number;
+  onStepChange: (n: number) => void;
+}) {
+  const a = compareResult.candidates[0];
+  const b = compareResult.candidates[1];
+  const maxSteps = useMemo(
+    () => Math.max(a.steps?.length ?? 0, b.steps?.length ?? 0),
+    [a, b],
+  );
+  const aImg =
+    step === 0 ? originalBase64 : a.steps?.[step - 1]?.image_base64 ?? a.output_base64;
+  const bImg =
+    step === 0 ? originalBase64 : b.steps?.[step - 1]?.image_base64 ?? b.output_base64;
+  const hasStepImages = (a.steps ?? []).some((s) => s.image_base64);
+
+  if (!hasStepImages) return null;
+
+  return (
+    <div className="intermediates">
+      <h3>Intermediate A/B</h3>
+      <label className="field">
+        Step {step}/{maxSteps}
+        <input
+          type="range"
+          min={0}
+          max={maxSteps}
+          value={Math.min(step, maxSteps)}
+          onChange={(e) => onStepChange(Number(e.target.value))}
+        />
+      </label>
+      <div className="ab-grid">
+        <article className="compare-card">
+          <h3>
+            {a.name} · {step === 0 ? "Input" : a.steps?.[step - 1]?.algorithm_id}
+          </h3>
+          {aImg ? <img src={toDataUrl(aImg)} alt="A" /> : <div className="placeholder">—</div>}
+        </article>
+        <article className="compare-card">
+          <h3>
+            {b.name} · {step === 0 ? "Input" : b.steps?.[step - 1]?.algorithm_id}
+          </h3>
+          {bImg ? <img src={toDataUrl(bImg)} alt="B" /> : <div className="placeholder">—</div>}
+        </article>
+      </div>
+    </div>
   );
 }

@@ -1,12 +1,19 @@
-"""Optimization endpoints with preview-scale search and ground truth."""
+"""Optimization endpoints with preview-scale search, GT, and SSE progress."""
 
 from __future__ import annotations
 
+import json
+import queue
+import threading
+from typing import Any, Callable
+
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 
 from app.core.image_io import base64_to_image, image_to_base64_png
 from app.core.optimization.engine import OptimizationEngine
 from app.core.optimization.goals import get_goal
+from app.core.optimization.progress import ProgressEvent
 from app.schemas.models import (
     AIAnalysisSchema,
     AIExplanationSchema,
@@ -47,8 +54,7 @@ def _serialize_candidate(record) -> OptimizeCandidateSchema:
     )
 
 
-@router.post("/run", response_model=OptimizeResponse)
-def run_optimization(request: OptimizeRequest) -> OptimizeResponse:
+def _prepare_request(request: OptimizeRequest) -> tuple[Any, str, dict | None, str, int, Any, Any]:
     goal_id = request.goal_id
     weights = request.weights
     strategy = request.strategy
@@ -87,27 +93,17 @@ def run_optimization(request: OptimizeRequest) -> OptimizeResponse:
     except KeyError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    try:
-        engine = OptimizationEngine()
-        result = engine.optimize(
-            image,
-            goal_id,
-            strategy=strategy,
-            max_candidates=request.max_candidates,
-            max_trials_per_template=max_trials,
-            weights=weights,
-            seed=request.seed,
-            preview_max_side=request.preview_max_side,
-            full_res_refine=request.full_res_refine,
-            ground_truth_mask=gt_mask,
-            ground_truth_boxes=[b.model_dump() for b in request.ground_truth_boxes],
-            supervised_blend=request.supervised_blend,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return image, goal_id, weights, strategy, max_trials, parsed_goal, gt_mask
 
+
+def _build_response(
+    request: OptimizeRequest,
+    *,
+    image,
+    result,
+    parsed_goal,
+    gt_mask,
+) -> OptimizeResponse:
     candidates = [_serialize_candidate(c) for c in result.candidates]
     used_gt = bool(gt_mask or request.ground_truth_boxes)
 
@@ -164,6 +160,10 @@ def run_optimization(request: OptimizeRequest) -> OptimizeResponse:
                 "preview_max_side": result.preview_max_side,
                 "full_res_refined": result.full_res_refined,
                 "used_ground_truth": used_gt,
+                "budget_history": result.budget_history,
+                "search_backend": result.search_backend,
+                "tags": request.tags,
+                "notes": request.notes or "",
             }
         )
         experiment_id = saved["id"]
@@ -187,4 +187,92 @@ def run_optimization(request: OptimizeRequest) -> OptimizeResponse:
         preview_max_side=result.preview_max_side,
         full_res_refined=result.full_res_refined,
         used_ground_truth=used_gt,
+        budget_history=result.budget_history,
+        search_backend=result.search_backend,
+        total_budget=result.total_budget,
+        elapsed_ms=result.elapsed_ms,
+    )
+
+
+def _run_optimize(
+    request: OptimizeRequest,
+    *,
+    progress_callback: Callable[[ProgressEvent], None] | None = None,
+) -> OptimizeResponse:
+    image, goal_id, weights, strategy, max_trials, parsed_goal, gt_mask = _prepare_request(
+        request
+    )
+    try:
+        engine = OptimizationEngine()
+        result = engine.optimize(
+            image,
+            goal_id,
+            strategy=strategy,
+            max_candidates=request.max_candidates,
+            max_trials_per_template=max_trials,
+            weights=weights,
+            seed=request.seed,
+            preview_max_side=request.preview_max_side,
+            full_res_refine=request.full_res_refine,
+            ground_truth_mask=gt_mask,
+            ground_truth_boxes=[b.model_dump() for b in request.ground_truth_boxes],
+            supervised_blend=request.supervised_blend,
+            progress_callback=progress_callback,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return _build_response(
+        request,
+        image=image,
+        result=result,
+        parsed_goal=parsed_goal,
+        gt_mask=gt_mask,
+    )
+
+
+@router.post("/run", response_model=OptimizeResponse)
+def run_optimization(request: OptimizeRequest) -> OptimizeResponse:
+    return _run_optimize(request)
+
+
+@router.post("/run/stream")
+def run_optimization_stream(request: OptimizeRequest) -> StreamingResponse:
+    """SSE stream: progress events, then a final `result` event."""
+    event_q: queue.Queue[tuple[str, Any]] = queue.Queue()
+
+    def worker() -> None:
+        try:
+
+            def on_progress(event: ProgressEvent) -> None:
+                event_q.put(("progress", event.to_dict()))
+
+            response = _run_optimize(request, progress_callback=on_progress)
+            event_q.put(("result", response.model_dump()))
+        except HTTPException as exc:
+            event_q.put(("error", {"detail": exc.detail, "status_code": exc.status_code}))
+        except Exception as exc:  # noqa: BLE001
+            event_q.put(("error", {"detail": str(exc), "status_code": 500}))
+        finally:
+            event_q.put(("done", None))
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def generate():
+        while True:
+            kind, payload = event_q.get()
+            if kind == "done":
+                break
+            body = json.dumps(payload, ensure_ascii=False, default=str)
+            yield f"event: {kind}\ndata: {body}\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
     )

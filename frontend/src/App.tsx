@@ -8,19 +8,23 @@ import {
   exportExperiment,
   fetchAlgorithms,
   fetchGoals,
+  fetchHistoryDashboard,
   fileToBase64,
   getExperiment,
   importExperiment,
   listExperiments,
   parseGoalText,
-  runOptimization,
+  patchExperiment,
+  runOptimizationStream,
   runPipeline,
   uploadImage,
 } from "./api";
 import { AIInsightPanel } from "./components/AIInsightPanel";
 import { ComparisonView } from "./components/ComparisonView";
 import { ExperimentHistory } from "./components/ExperimentHistory";
+import { HistoryDashboard } from "./components/HistoryDashboard";
 import { ImageUpload } from "./components/ImageUpload";
+import { IntermediateCompare } from "./components/IntermediateCompare";
 import { MetricsPanel } from "./components/MetricsPanel";
 import { OnboardingGuide } from "./components/OnboardingGuide";
 import { OptimizationPanel } from "./components/OptimizationPanel";
@@ -36,7 +40,9 @@ import type {
   ExperimentDiff,
   ExperimentSummary,
   GoalDefinition,
+  HistoryDashboard as HistoryDashboardData,
   ImageInfo,
+  OptimizeProgressEvent,
   OptimizeResponse,
   ParsedGoal,
   PipelineRunResponse,
@@ -82,6 +88,13 @@ export default function App() {
   const [previewMaxSide, setPreviewMaxSide] = useState(512);
   const [fullResRefine, setFullResRefine] = useState(true);
   const [groundTruthMask, setGroundTruthMask] = useState<string | null>(null);
+  const [experimentTags, setExperimentTags] = useState("");
+  const [experimentNotes, setExperimentNotes] = useState("");
+  const [optimizeProgress, setOptimizeProgress] = useState<OptimizeProgressEvent | null>(null);
+  const [intermediateCompare, setIntermediateCompare] = useState<CompareResponse | null>(null);
+  const [historyDashboard, setHistoryDashboard] = useState<HistoryDashboardData | null>(null);
+  const [filterTag, setFilterTag] = useState("");
+  const [filterQuery, setFilterQuery] = useState("");
   const [guideDismissed, setGuideDismissed] = useState(
     () => localStorage.getItem("ailab-guide-dismissed") === "1",
   );
@@ -214,7 +227,7 @@ export default function App() {
     setBusy(true);
     setError(null);
     try {
-      const result = await comparePipelines(imageBase64, active);
+      const result = await comparePipelines(imageBase64, active, true);
       setCompareResult(result);
       setMode("manual");
     } catch (err) {
@@ -231,25 +244,47 @@ export default function App() {
     }
     setBusy(true);
     setError(null);
+    setOptimizeProgress(null);
+    setIntermediateCompare(null);
     try {
-      const result = await runOptimization({
-        image_base64: imageBase64,
-        goal_id: goalId,
-        strategy,
-        max_candidates: 8,
-        max_trials_per_template: maxTrials,
-        weights,
-        seed: 42,
-        save_experiment: true,
-        experiment_name: `${goalId}-${strategy}`,
-        include_ai: true,
-        natural_language_goal: naturalLanguageGoal.trim() || null,
-        preview_max_side: previewMaxSide,
-        full_res_refine: fullResRefine,
-        ground_truth_mask_base64: groundTruthMask,
-        supervised_blend: groundTruthMask ? 0.45 : 0,
-      });
+      const tags = experimentTags
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const result = await runOptimizationStream(
+        {
+          image_base64: imageBase64,
+          goal_id: goalId,
+          strategy,
+          max_candidates: 8,
+          max_trials_per_template: maxTrials,
+          weights,
+          seed: 42,
+          save_experiment: true,
+          experiment_name: `${goalId}-${strategy}`,
+          tags,
+          notes: experimentNotes.trim() || null,
+          include_ai: true,
+          natural_language_goal: naturalLanguageGoal.trim() || null,
+          preview_max_side: previewMaxSide,
+          full_res_refine: fullResRefine,
+          ground_truth_mask_base64: groundTruthMask,
+          supervised_blend: groundTruthMask ? 0.45 : 0,
+        },
+        (event) => setOptimizeProgress(event),
+      );
       setOptimizeResult(result);
+      setOptimizeProgress((prev) =>
+        prev
+          ? {
+              ...prev,
+              event: "completed",
+              best_score: result.candidates[0]?.weighted_score ?? prev.best_score,
+              best_name: result.best_by_weighted_score,
+              budget_history: result.budget_history ?? prev.budget_history,
+            }
+          : prev,
+      );
       if (result.parsed_goal) {
         setParsedGoal(result.parsed_goal);
         setGoalId(result.parsed_goal.goal_id);
@@ -338,8 +373,16 @@ export default function App() {
   }
 
   async function refreshExperiments() {
-    const items = await listExperiments();
+    const items = await listExperiments({
+      tag: filterTag.trim() || undefined,
+      q: filterQuery.trim() || undefined,
+    });
     setExperiments(items);
+  }
+
+  async function refreshDashboard() {
+    const data = await fetchHistoryDashboard();
+    setHistoryDashboard(data);
   }
 
   async function handleSelectExperiment(id: string) {
@@ -387,8 +430,10 @@ export default function App() {
   useEffect(() => {
     if (mode === "experiments") {
       refreshExperiments().catch((err: Error) => setError(err.message));
+      refreshDashboard().catch(() => undefined);
     }
-  }, [mode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, filterTag, filterQuery]);
 
   const evaluation =
     mode === "optimize"
@@ -543,7 +588,10 @@ export default function App() {
             previewMaxSide={previewMaxSide}
             fullResRefine={fullResRefine}
             groundTruthPreview={groundTruthMask}
+            tagsText={experimentTags}
+            notes={experimentNotes}
             busy={busy}
+            progress={optimizeProgress}
             result={optimizeResult}
             onGoalChange={handleGoalChange}
             onStrategyChange={setStrategy}
@@ -561,12 +609,45 @@ export default function App() {
                 .then(setGroundTruthMask)
                 .catch((err: Error) => setError(err.message));
             }}
+            onTagsChange={setExperimentTags}
+            onNotesChange={setExperimentNotes}
             onParseGoal={handleParseGoal}
             onAnalyze={handleAnalyzeImage}
             onApplySuggestion={handleApplySuggestion}
             onRun={handleOptimize}
             onApplyPipeline={applyOptimizedSteps}
           />
+          {optimizeResult && (
+            <IntermediateCompare
+              imageBase64={imageBase64}
+              candidates={optimizeResult.candidates}
+              busy={busy}
+              compare={intermediateCompare}
+              onCompare={async (leftName, rightName) => {
+                if (!imageBase64) return;
+                const left = optimizeResult.candidates.find((c) => c.name === leftName);
+                const right = optimizeResult.candidates.find((c) => c.name === rightName);
+                if (!left || !right) return;
+                setBusy(true);
+                setError(null);
+                try {
+                  const result = await comparePipelines(
+                    imageBase64,
+                    [
+                      { name: left.name, steps: left.steps },
+                      { name: right.name, steps: right.steps },
+                    ],
+                    true,
+                  );
+                  setIntermediateCompare(result);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+          )}
           {!optimizeResult && (liveAnalysis || parsedGoal || liveSuggestion) && (
             <AIInsightPanel
               analysis={liveAnalysis}
@@ -603,17 +684,35 @@ export default function App() {
       )}
 
       {mode === "experiments" && (
-        <ExperimentHistory
+        <>
+          <HistoryDashboard
+            data={historyDashboard}
+            busy={busy}
+            onRefresh={() => {
+              refreshDashboard().catch((err: Error) => setError(err.message));
+            }}
+          />
+          <ExperimentHistory
           items={experiments}
           selected={selectedExperiment}
           busy={busy}
           diff={experimentDiff}
+          filterTag={filterTag}
+          filterQuery={filterQuery}
+          onFilterTagChange={setFilterTag}
+          onFilterQueryChange={setFilterQuery}
           onRefresh={() => {
             refreshExperiments().catch((err: Error) => setError(err.message));
           }}
           onSelect={(id) => {
             setExperimentDiff(null);
-            handleSelectExperiment(id);
+            handleSelectExperiment(id).then(() => {
+              getExperiment(id)
+                .then((detail) => {
+                  setExperimentTags((detail.tags ?? []).join(", "));
+                })
+                .catch(() => undefined);
+            });
           }}
           onDelete={handleDeleteExperiment}
           onLoadBest={handleLoadBestExperiment}
@@ -635,7 +734,21 @@ export default function App() {
             try {
               const imported = await importExperiment(file);
               await refreshExperiments();
+              await refreshDashboard();
               await handleSelectExperiment(imported.id);
+            } catch (err) {
+              setError(err instanceof Error ? err.message : String(err));
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onSaveMeta={async (id, tags, notes) => {
+            setBusy(true);
+            try {
+              await patchExperiment(id, { tags, notes });
+              await refreshExperiments();
+              await refreshDashboard();
+              await handleSelectExperiment(id);
             } catch (err) {
               setError(err instanceof Error ? err.message : String(err));
             } finally {
@@ -654,6 +767,7 @@ export default function App() {
             }
           }}
         />
+        </>
       )}
     </div>
   );

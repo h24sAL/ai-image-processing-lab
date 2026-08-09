@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -18,6 +19,7 @@ from app.core.evaluation.supervised import (
 )
 from app.core.optimization.goals import GoalDefinition, get_goal
 from app.core.optimization.pareto import pareto_front_indices
+from app.core.optimization.progress import ProgressCallback, ProgressEvent
 from app.core.optimization.scoring import (
     maximize_mask,
     normalize_weights,
@@ -26,6 +28,7 @@ from app.core.optimization.scoring import (
     weighted_score,
 )
 from app.core.optimization.search import STRATEGIES, generate_pipeline_variants
+from app.core.optimization.skopt_search import propose_bayesian_pipelines, skopt_available
 from app.core.pipeline import PipelineEngine, PipelineStep
 
 
@@ -58,6 +61,10 @@ class OptimizationResult:
     trials_failed: int
     preview_max_side: int | None = None
     full_res_refined: bool = False
+    budget_history: list[dict[str, Any]] = field(default_factory=list)
+    search_backend: str = "precomputed"
+    total_budget: int = 0
+    elapsed_ms: float = 0.0
 
 
 class OptimizationEngine:
@@ -87,6 +94,7 @@ class OptimizationEngine:
         ground_truth_mask: np.ndarray | None = None,
         ground_truth_boxes: list[dict[str, Any]] | None = None,
         supervised_blend: float = 0.45,
+        progress_callback: ProgressCallback | None = None,
     ) -> OptimizationResult:
         if strategy not in STRATEGIES:
             raise ValueError(
@@ -100,6 +108,8 @@ class OptimizationEngine:
         goal = get_goal(goal_id)
         resolved_weights = normalize_weights(weights or goal.default_weights, goal)
         rng = random.Random(seed)
+        started = time.perf_counter()
+        budget_history: list[dict[str, Any]] = []
 
         search_image, used_preview = self._maybe_downscale(image, preview_max_side)
         gt_mask_search = None
@@ -113,54 +123,199 @@ class OptimizationEngine:
                 )
 
         gt_boxes = [BBox.from_dict(b) for b in (ground_truth_boxes or [])]
+        gt_boxes_search = (
+            gt_boxes
+            if not used_preview
+            else self._scale_boxes(
+                gt_boxes, src_shape=image.shape[:2], dst_shape=search_image.shape[:2]
+            )
+        )
+        metric_names = list(goal.metrics)
 
-        trial_pipelines = self._build_trials(
-            goal,
-            strategy=strategy,
-            max_trials_per_template=max_trials_per_template,
-            rng=rng,
+        def emit(event: ProgressEvent) -> None:
+            if progress_callback is not None:
+                progress_callback(event)
+
+        # Precompute trial list for non-sequential strategies; bayesian may be sequential.
+        search_backend = "precomputed"
+        trial_pipelines: list[tuple[tuple[str, ...], list[PipelineStep]]] = []
+
+        if strategy == "bayesian":
+            search_backend = "skopt" if skopt_available() else "heuristic_bayesian"
+            for template in goal.pipeline_templates:
+                # Placeholder entries; filled during sequential eval below.
+                for _ in range(max_trials_per_template):
+                    trial_pipelines.append((template, []))
+        else:
+            trial_pipelines = self._build_trials(
+                goal,
+                strategy=strategy,
+                max_trials_per_template=max_trials_per_template,
+                rng=rng,
+            )
+
+        total_trials = len(trial_pipelines)
+        emit(
+            ProgressEvent(
+                event="started",
+                trial=0,
+                total_trials=total_trials,
+                elapsed_ms=0.0,
+                message=f"strategy={strategy} backend={search_backend}",
+            )
         )
 
         records: list[CandidateRecord] = []
         failed = 0
-        metric_names = list(goal.metrics)
+        best_score: float | None = None
+        best_name: str | None = None
+        trial_counter = 0
 
-        for index, (template, steps) in enumerate(trial_pipelines, start=1):
-            name = f"Candidate {index}"
-            try:
-                record = self._evaluate_pipeline(
-                    search_image,
-                    name=name,
-                    template=template,
-                    steps=steps,
-                    metric_names=metric_names,
-                    goal=goal,
-                    weights=resolved_weights,
-                    ground_truth_mask=gt_mask_search,
-                    ground_truth_boxes=gt_boxes if not used_preview else self._scale_boxes(
-                        gt_boxes,
-                        src_shape=image.shape[:2],
-                        dst_shape=search_image.shape[:2],
-                    ),
-                    supervised_blend=supervised_blend,
+        if strategy == "bayesian":
+            for template in goal.pipeline_templates:
+                def _eval_steps(steps: list[PipelineStep], tmpl=template) -> float:
+                    nonlocal trial_counter, failed, best_score, best_name
+                    trial_counter += 1
+                    name = f"Candidate {trial_counter}"
+                    try:
+                        record = self._evaluate_pipeline(
+                            search_image,
+                            name=name,
+                            template=tmpl,
+                            steps=steps,
+                            metric_names=metric_names,
+                            goal=goal,
+                            weights=resolved_weights,
+                            ground_truth_mask=gt_mask_search,
+                            ground_truth_boxes=gt_boxes_search,
+                            supervised_blend=supervised_blend,
+                        )
+                        record.searched_at_preview = used_preview
+                        records.append(record)
+                        score = record.weighted_score
+                    except Exception as exc:  # noqa: BLE001
+                        failed += 1
+                        records.append(
+                            CandidateRecord(
+                                name=name,
+                                template=list(tmpl),
+                                steps=steps,
+                                output_image=search_image.copy(),
+                                total_elapsed_ms=0.0,
+                                metrics={},
+                                objective_scores={obj.id: 0.0 for obj in goal.objectives},
+                                weighted_score=-1.0,
+                                notes=[],
+                                error=str(exc),
+                                searched_at_preview=used_preview,
+                            )
+                        )
+                        score = -1.0
+
+                    elapsed = (time.perf_counter() - started) * 1000.0
+                    if score >= 0 and (best_score is None or score > best_score):
+                        best_score = score
+                        best_name = name
+                    point = {
+                        "trial": trial_counter,
+                        "score": score,
+                        "best_score": best_score,
+                        "elapsed_ms": elapsed,
+                        "name": name,
+                        "template": list(tmpl),
+                    }
+                    budget_history.append(point)
+                    emit(
+                        ProgressEvent(
+                            event="trial",
+                            trial=trial_counter,
+                            total_trials=total_trials,
+                            elapsed_ms=elapsed,
+                            best_score=best_score,
+                            best_name=best_name,
+                            current_name=name,
+                            current_score=score,
+                            current_template=list(tmpl),
+                            failed=failed,
+                            budget_history=list(budget_history),
+                        )
+                    )
+                    return score
+
+                propose_bayesian_pipelines(
+                    template,
+                    goal.search_grids,
+                    max_trials=max_trials_per_template,
+                    rng=rng,
+                    evaluate=_eval_steps,
                 )
-                record.searched_at_preview = used_preview
-                records.append(record)
-            except Exception as exc:  # noqa: BLE001
-                failed += 1
-                records.append(
-                    CandidateRecord(
+                # backend name already decided; scores recorded via callback
+        else:
+            for template, steps in trial_pipelines:
+                trial_counter += 1
+                name = f"Candidate {trial_counter}"
+                try:
+                    record = self._evaluate_pipeline(
+                        search_image,
                         name=name,
-                        template=list(template),
+                        template=template,
                         steps=steps,
-                        output_image=search_image.copy(),
-                        total_elapsed_ms=0.0,
-                        metrics={},
-                        objective_scores={obj.id: 0.0 for obj in goal.objectives},
-                        weighted_score=-1.0,
-                        notes=[],
-                        error=str(exc),
-                        searched_at_preview=used_preview,
+                        metric_names=metric_names,
+                        goal=goal,
+                        weights=resolved_weights,
+                        ground_truth_mask=gt_mask_search,
+                        ground_truth_boxes=gt_boxes_search,
+                        supervised_blend=supervised_blend,
+                    )
+                    record.searched_at_preview = used_preview
+                    records.append(record)
+                    score = record.weighted_score
+                except Exception as exc:  # noqa: BLE001
+                    failed += 1
+                    score = -1.0
+                    records.append(
+                        CandidateRecord(
+                            name=name,
+                            template=list(template),
+                            steps=steps,
+                            output_image=search_image.copy(),
+                            total_elapsed_ms=0.0,
+                            metrics={},
+                            objective_scores={obj.id: 0.0 for obj in goal.objectives},
+                            weighted_score=-1.0,
+                            notes=[],
+                            error=str(exc),
+                            searched_at_preview=used_preview,
+                        )
+                    )
+
+                elapsed = (time.perf_counter() - started) * 1000.0
+                if score >= 0 and (best_score is None or score > best_score):
+                    best_score = score
+                    best_name = name
+                budget_history.append(
+                    {
+                        "trial": trial_counter,
+                        "score": score,
+                        "best_score": best_score,
+                        "elapsed_ms": elapsed,
+                        "name": name,
+                        "template": list(template),
+                    }
+                )
+                emit(
+                    ProgressEvent(
+                        event="trial",
+                        trial=trial_counter,
+                        total_trials=total_trials,
+                        elapsed_ms=elapsed,
+                        best_score=best_score,
+                        best_name=best_name,
+                        current_name=name,
+                        current_score=score,
+                        current_template=list(template),
+                        failed=failed,
+                        budget_history=list(budget_history),
                     )
                 )
 
@@ -173,6 +328,19 @@ class OptimizationEngine:
             refine_n = min(3, len(selected))
             for i in range(refine_n):
                 preview_record = selected[i]
+                emit(
+                    ProgressEvent(
+                        event="refine",
+                        trial=i + 1,
+                        total_trials=refine_n,
+                        elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                        best_score=best_score,
+                        best_name=best_name,
+                        current_name=preview_record.name,
+                        message="Full-resolution refine",
+                        budget_history=list(budget_history),
+                    )
+                )
                 try:
                     full_record = self._evaluate_pipeline(
                         image,
@@ -189,6 +357,9 @@ class OptimizationEngine:
                     full_record.searched_at_preview = True
                     full_record.refined_full_res = True
                     selected[i] = full_record
+                    if best_score is None or full_record.weighted_score > best_score:
+                        best_score = full_record.weighted_score
+                        best_name = full_record.name
                     refined = True
                 except Exception as exc:  # noqa: BLE001
                     preview_record.notes.append(f"Full-res refine failed: {exc}")
@@ -196,7 +367,6 @@ class OptimizationEngine:
         self._mark_pareto(selected, goal)
         selected.sort(key=lambda r: r.weighted_score, reverse=True)
 
-        # Keep Pareto members
         selected_names = {r.name for r in selected}
         for record in successful:
             if record.is_pareto_optimal and record.name not in selected_names:
@@ -205,8 +375,9 @@ class OptimizationEngine:
         selected.sort(key=lambda r: r.weighted_score, reverse=True)
         pareto_names = [r.name for r in selected if r.is_pareto_optimal]
         best = selected[0].name if selected else None
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
 
-        return OptimizationResult(
+        result = OptimizationResult(
             goal_id=goal.id,
             strategy=strategy,
             weights=resolved_weights,
@@ -217,7 +388,25 @@ class OptimizationEngine:
             trials_failed=failed,
             preview_max_side=preview_max_side if used_preview else None,
             full_res_refined=refined,
+            budget_history=budget_history,
+            search_backend=search_backend,
+            total_budget=total_trials,
+            elapsed_ms=elapsed_ms,
         )
+        emit(
+            ProgressEvent(
+                event="completed",
+                trial=total_trials,
+                total_trials=total_trials,
+                elapsed_ms=elapsed_ms,
+                best_score=selected[0].weighted_score if selected else None,
+                best_name=best,
+                failed=failed,
+                budget_history=budget_history,
+                message="Optimization completed",
+            )
+        )
+        return result
 
     def _evaluate_pipeline(
         self,
@@ -246,18 +435,26 @@ class OptimizationEngine:
         supervised_score = None
         if ground_truth_mask is not None:
             sm = mask_metrics(result.output_image, ground_truth_mask)
-            metrics.update({f"gt_{k}": v for k, v in sm.items() if k in {
-                "precision", "recall", "f1", "iou", "dice"
-            }})
+            metrics.update(
+                {
+                    f"gt_{k}": v
+                    for k, v in sm.items()
+                    if k in {"precision", "recall", "f1", "iou", "dice"}
+                }
+            )
             metrics.update(sm)
             supervised_score = sm["f1"]
             notes.append("Supervised mask metrics enabled (precision/recall/f1/iou/dice).")
         elif ground_truth_boxes:
             pred_boxes = extract_boxes_from_mask(result.output_image)
             dm = detection_metrics(pred_boxes, ground_truth_boxes)
-            metrics.update({f"gt_{k}": v for k, v in dm.items() if k in {
-                "precision", "recall", "f1", "map", "mean_iou"
-            }})
+            metrics.update(
+                {
+                    f"gt_{k}": v
+                    for k, v in dm.items()
+                    if k in {"precision", "recall", "f1", "map", "mean_iou"}
+                }
+            )
             metrics.update(dm)
             supervised_score = dm["f1"]
             notes.append("Supervised bbox metrics enabled (precision/recall/f1/mAP).")
@@ -266,7 +463,6 @@ class OptimizationEngine:
         base = weighted_score(scores, weights)
         if supervised_score is not None:
             blend = min(max(supervised_blend, 0.0), 1.0)
-            # supervised_score is 0..1 → map to 0..100
             score = (1.0 - blend) * base + blend * (supervised_score * 100.0)
             scores["supervised_f1"] = float(supervised_score * 100.0)
         else:

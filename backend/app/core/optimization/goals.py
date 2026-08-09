@@ -105,6 +105,55 @@ COMMON_SEARCH_GRIDS: dict[str, dict[str, list[Any]]] = {
         "canny_low": [40, 60],
         "canny_high": [120, 160],
     },
+    "histogram_equalization": {
+        "mode": ["luminance", "grayscale"],
+    },
+    "morphology": {
+        "operation": ["open", "close", "tophat", "blackhat"],
+        "kernel_size": [3, 5, 9, 15],
+        "shape": ["ellipse"],
+        "iterations": [1],
+        "grayscale": [True],
+    },
+    "morph_open": {
+        "kernel_size": [3, 5, 9],
+        "shape": ["ellipse"],
+        "iterations": [1],
+        "grayscale": [True],
+    },
+    "morph_close": {
+        "kernel_size": [3, 5, 9],
+        "shape": ["ellipse"],
+        "iterations": [1],
+        "grayscale": [True],
+    },
+    "morph_tophat": {
+        "kernel_size": [9, 15, 21],
+        "shape": ["ellipse"],
+        "iterations": [1],
+        "grayscale": [True],
+    },
+    "morph_blackhat": {
+        "kernel_size": [9, 15, 21],
+        "shape": ["ellipse"],
+        "iterations": [1],
+        "grayscale": [True],
+    },
+    "vessel_enhance": {
+        "kernel_size": [11, 15, 21],
+        "shape": ["ellipse"],
+        "invert": [True],
+        "channel": ["green", "gray"],
+    },
+    "frangi_vessel": {
+        "scale_min": [1.0],
+        "scale_max": [3.0, 5.0],
+        "scale_step": [1.0],
+        "beta": [0.5],
+        "gamma": [10.0, 15.0],
+        "invert": [True],
+        "channel": ["green", "gray"],
+    },
 }
 
 
@@ -194,9 +243,11 @@ _register(
         },
         pipeline_templates=(
             ("clahe",),
+            ("histogram_equalization",),
             ("grayscale", "clahe"),
             ("gaussian", "clahe"),
             ("median", "clahe"),
+            ("histogram_equalization", "clahe"),
         ),
         search_grids=COMMON_SEARCH_GRIDS,
     )
@@ -464,6 +515,50 @@ _register(
             ("bilateral", "clahe", "contour_detection"),
             ("median", "clahe", "canny"),
             ("gaussian", "clahe", "sobel"),
+            ("clahe", "morph_tophat", "otsu"),
+            ("clahe", "morph_blackhat", "otsu"),
+        ),
+        search_grids=COMMON_SEARCH_GRIDS,
+    )
+)
+
+_register(
+    GoalDefinition(
+        id="vessel_extraction",
+        name="血管抽出",
+        category="医療・生体",
+        description=(
+            "管状構造（血管など）を強調・抽出する前処理を探索する。"
+            "CLAHE / ヒストグラム平坦化 + Top-hat / Frangi + 二値化。"
+        ),
+        metrics=(
+            "edge_density",
+            "edge_continuity",
+            "contrast",
+            "detection_density",
+            "noise_estimate",
+        ),
+        objectives=(
+            ObjectiveSpec("vessel_response", "Vessel Response", "edge_density", "maximize", 0.02, 0.45),
+            ObjectiveSpec("continuity", "Continuity", "edge_continuity", "maximize", 0.1, 0.9),
+            ObjectiveSpec("contrast", "Contrast", "contrast", "maximize", 15.0, 100.0),
+            ObjectiveSpec("structure", "Structure Density", "detection_density", "maximize", 0.01, 0.35),
+            ObjectiveSpec("noise_control", "Noise Control", "noise_estimate", "minimize", 2.0, 45.0),
+        ),
+        default_weights={
+            "vessel_response": 0.30,
+            "continuity": 0.25,
+            "contrast": 0.15,
+            "structure": 0.15,
+            "noise_control": 0.15,
+        },
+        pipeline_templates=(
+            ("clahe", "vessel_enhance", "otsu"),
+            ("clahe", "frangi_vessel", "otsu"),
+            ("clahe", "morph_tophat", "otsu"),
+            ("histogram_equalization", "morph_tophat", "otsu"),
+            ("clahe", "frangi_vessel", "morph_close", "otsu"),
+            ("clahe", "vessel_enhance", "morph_close", "canny"),
         ),
         search_grids=COMMON_SEARCH_GRIDS,
     )

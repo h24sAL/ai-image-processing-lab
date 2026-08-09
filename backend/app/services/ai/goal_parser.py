@@ -46,8 +46,8 @@ _GOAL_RULES: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = [
     ),
     (
         "contrast_enhancement",
-        ("コントラスト", "contrast", "くっきり", "鮮明", "はっきり"),
-        ("clahe", "bilateral"),
+        ("コントラスト", "contrast", "くっきり", "鮮明", "はっきり", "諧調", "ヒストグラム", "平坦化", "equaliz"),
+        ("clahe", "histogram_equalization", "bilateral"),
     ),
     (
         "image_quality",
@@ -82,7 +82,12 @@ _GOAL_RULES: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = [
     (
         "defect_detection",
         ("傷", "亀裂", "異物", "欠陥", "defect", "scratch", "crack", "検査"),
-        ("nlm_denoise", "clahe", "contour_detection", "canny"),
+        ("nlm_denoise", "clahe", "contour_detection", "canny", "morph_tophat"),
+    ),
+    (
+        "vessel_extraction",
+        ("血管", "vessel", "網膜", "眼底", "fundus", "angiograph", "管状", "frangi", "モルフォ", "morpholog"),
+        ("clahe", "frangi_vessel", "vessel_enhance", "morph_tophat", "otsu"),
     ),
 ]
 

@@ -1,12 +1,16 @@
 import { useState } from "react";
 import type { ExperimentDetail, ExperimentDiff, ExperimentSummary } from "../types";
-import { toDataUrl } from "../api";
+import { experimentReportUrl, toDataUrl } from "../api";
 
 interface Props {
   items: ExperimentSummary[];
   selected: ExperimentDetail | null;
   busy: boolean;
   diff: ExperimentDiff | null;
+  filterTag: string;
+  filterQuery: string;
+  onFilterTagChange: (value: string) => void;
+  onFilterQueryChange: (value: string) => void;
   onRefresh: () => void;
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
@@ -14,6 +18,7 @@ interface Props {
   onExport: (id: string) => void;
   onImport: (file: File) => void;
   onDiff: (leftId: string, rightId: string) => void;
+  onSaveMeta: (id: string, tags: string[], notes: string) => void;
 }
 
 export function ExperimentHistory({
@@ -21,6 +26,10 @@ export function ExperimentHistory({
   selected,
   busy,
   diff,
+  filterTag,
+  filterQuery,
+  onFilterTagChange,
+  onFilterQueryChange,
   onRefresh,
   onSelect,
   onDelete,
@@ -28,17 +37,40 @@ export function ExperimentHistory({
   onExport,
   onImport,
   onDiff,
+  onSaveMeta,
 }: Props) {
   const [compareId, setCompareId] = useState("");
+  const [editTags, setEditTags] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+
+  function selectAndSync(id: string) {
+    onSelect(id);
+  }
 
   return (
     <section className="panel panel--wide">
       <header className="panel__header">
         <h2>Experiment History</h2>
-        <p>ハッシュ参照で保存。差分比較・ZIP 入出力に対応</p>
+        <p>タグ / メモ / 差分 / ZIP / HTMLレポート</p>
       </header>
 
-      <div className="candidate-actions">
+      <div className="history-filters">
+        <label className="field">
+          Tag filter
+          <input
+            value={filterTag}
+            placeholder="noise"
+            onChange={(e) => onFilterTagChange(e.target.value)}
+          />
+        </label>
+        <label className="field">
+          Search
+          <input
+            value={filterQuery}
+            placeholder="memo / goal / name"
+            onChange={(e) => onFilterQueryChange(e.target.value)}
+          />
+        </label>
         <button type="button" disabled={busy} onClick={onRefresh}>
           Refresh
         </button>
@@ -67,16 +99,26 @@ export function ExperimentHistory({
                 className={
                   selected?.id === item.id ? "history-item history-item--active" : "history-item"
                 }
-                onClick={() => onSelect(item.id)}
+                onClick={() => {
+                  setEditTags((item.tags ?? []).join(", "));
+                  setEditNotes(item.notes ?? "");
+                  selectAndSync(item.id);
+                }}
               >
                 <strong>{item.name ?? item.id.slice(0, 8)}</strong>
                 <span className="muted mono">
                   {item.goal_id} · {item.strategy} · score{" "}
                   {item.best_weighted_score?.toFixed(1) ?? "-"}
                 </span>
-                <span className="muted mono">
-                  hash {(item.image_hash ?? "").slice(0, 10) || "-"}
-                </span>
+                {(item.tags ?? []).length > 0 && (
+                  <span className="tag-row">
+                    {item.tags!.map((t) => (
+                      <span key={t} className="tag">
+                        {t}
+                      </span>
+                    ))}
+                  </span>
+                )}
                 <span className="muted">{item.created_at}</span>
               </button>
             </li>
@@ -100,6 +142,40 @@ export function ExperimentHistory({
                   <img src={toDataUrl(selected.image_base64)} alt="experiment input" />
                 </div>
               )}
+
+              <label className="field">
+                Tags
+                <input
+                  value={editTags}
+                  onChange={(e) => setEditTags(e.target.value)}
+                  placeholder="noise, ocr"
+                />
+              </label>
+              <label className="field">
+                Notes
+                <textarea
+                  rows={3}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  onSaveMeta(
+                    selected.id,
+                    editTags
+                      .split(",")
+                      .map((t) => t.trim())
+                      .filter(Boolean),
+                    editNotes,
+                  )
+                }
+              >
+                Save Tags / Notes
+              </button>
+
               <div className="candidate-actions">
                 <button type="button" onClick={() => onLoadBest(selected)}>
                   Load best into Builder
@@ -107,6 +183,14 @@ export function ExperimentHistory({
                 <button type="button" onClick={() => onExport(selected.id)}>
                   Export ZIP
                 </button>
+                <a
+                  className="button-link"
+                  href={experimentReportUrl(selected.id)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open HTML Report
+                </a>
                 <button type="button" className="danger" onClick={() => onDelete(selected.id)}>
                   Delete
                 </button>
@@ -121,7 +205,8 @@ export function ExperimentHistory({
                       .filter((i) => i.id !== selected.id)
                       .map((item) => (
                         <option key={item.id} value={item.id}>
-                          {item.name ?? item.id.slice(0, 8)} ({item.best_weighted_score?.toFixed(1)})
+                          {item.name ?? item.id.slice(0, 8)} (
+                          {item.best_weighted_score?.toFixed(1)})
                         </option>
                       ))}
                   </select>

@@ -104,7 +104,11 @@ def compare_pipelines(request: CompareRequest) -> CompareResponse:
 
     for candidate in request.candidates:
         try:
-            result = engine.execute(image, _to_steps(candidate.steps), keep_intermediates=False)
+            result = engine.execute(
+                image,
+                _to_steps(candidate.steps),
+                keep_intermediates=request.keep_intermediates,
+            )
         except (ValueError, KeyError, RuntimeError) as exc:
             raise HTTPException(
                 status_code=400,

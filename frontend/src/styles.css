@@ -751,11 +751,132 @@ button.danger {
   background: rgba(210, 255, 77, 0.08);
 }
 
+.budget-chart {
+  display: grid;
+  gap: 0.45rem;
+  margin-bottom: 0.9rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid rgba(210, 255, 77, 0.18);
+  border-radius: 0.85rem;
+  background: rgba(7, 11, 9, 0.45);
+}
+
+.budget-chart__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.85rem;
+}
+
+.budget-chart__bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.budget-chart__bar > span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #7dd3a0, #d2ff4d);
+}
+
+.budget-chart__bg {
+  fill: rgba(255, 255, 255, 0.03);
+  stroke: rgba(255, 255, 255, 0.08);
+}
+
+.budget-chart__label {
+  fill: rgba(230, 240, 232, 0.55);
+  font-size: 11px;
+}
+
+.budget-chart__line {
+  color: #d2ff4d;
+}
+
+.ab-controls,
+.history-filters,
+.ab-grid {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+
+.ab-controls,
+.history-filters {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  align-items: end;
+}
+
+.ab-grid {
+  grid-template-columns: 1fr 1fr;
+}
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin-top: 0.85rem;
+}
+
+.dashboard-card {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0.85rem;
+  padding: 0.75rem;
+  background: rgba(7, 11, 9, 0.35);
+}
+
+.dash-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.dash-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: baseline;
+  font-size: 0.85rem;
+}
+
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.tag {
+  display: inline-block;
+  padding: 0.1rem 0.45rem;
+  border: 1px solid rgba(210, 255, 77, 0.28);
+  border-radius: 999px;
+  font-size: 0.72rem;
+  color: #d2ff4d;
+}
+
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.45rem 0.75rem;
+  border-radius: 0.65rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: inherit;
+  text-decoration: none;
+  background: rgba(255, 255, 255, 0.04);
+}
+
 @media (max-width: 960px) {
   .layout,
   .pipeline-layout,
   .optimize-grid,
-  .history-layout {
+  .history-layout,
+  .dashboard-grid,
+  .ab-grid {
     grid-template-columns: 1fr;
   }
 

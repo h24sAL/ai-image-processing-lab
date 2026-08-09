@@ -6,7 +6,9 @@ import type {
   ExperimentDiff,
   ExperimentSummary,
   GoalDefinition,
+  HistoryDashboard,
   ImageInfo,
+  OptimizeProgressEvent,
   OptimizeResponse,
   ParseGoalResponse,
   PipelineRunResponse,
@@ -72,6 +74,7 @@ export async function runPipeline(
 export async function comparePipelines(
   imageBase64: string,
   candidates: { name: string; steps: PipelineStep[] }[],
+  keepIntermediates = false,
 ): Promise<CompareResponse> {
   const res = await fetch(`${API_BASE}/pipeline/compare`, {
     method: "POST",
@@ -79,13 +82,14 @@ export async function comparePipelines(
     body: JSON.stringify({
       image_base64: imageBase64,
       candidates,
+      keep_intermediates: keepIntermediates,
     }),
   });
   if (!res.ok) await parseError(res);
   return res.json();
 }
 
-export async function runOptimization(payload: {
+export type OptimizePayload = {
   image_base64: string;
   goal_id: string;
   strategy: string;
@@ -95,13 +99,17 @@ export async function runOptimization(payload: {
   seed?: number;
   save_experiment?: boolean;
   experiment_name?: string;
+  tags?: string[];
+  notes?: string | null;
   include_ai?: boolean;
   natural_language_goal?: string | null;
   preview_max_side?: number | null;
   full_res_refine?: boolean;
   ground_truth_mask_base64?: string | null;
   supervised_blend?: number;
-}): Promise<OptimizeResponse> {
+};
+
+export async function runOptimization(payload: OptimizePayload): Promise<OptimizeResponse> {
   const res = await fetch(`${API_BASE}/optimize/run`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -109,6 +117,53 @@ export async function runOptimization(payload: {
   });
   if (!res.ok) await parseError(res);
   return res.json();
+}
+
+export async function runOptimizationStream(
+  payload: OptimizePayload,
+  onProgress: (event: OptimizeProgressEvent) => void,
+): Promise<OptimizeResponse> {
+  const res = await fetch(`${API_BASE}/optimize/run/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) await parseError(res);
+  if (!res.body) throw new Error("Streaming body unavailable");
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalResult: OptimizeResponse | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split("\n\n");
+    buffer = chunks.pop() ?? "";
+    for (const chunk of chunks) {
+      const lines = chunk.split("\n");
+      let eventName = "message";
+      const dataLines: string[] = [];
+      for (const line of lines) {
+        if (line.startsWith("event:")) eventName = line.slice(6).trim();
+        if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+      }
+      if (!dataLines.length) continue;
+      const data = JSON.parse(dataLines.join("\n"));
+      if (eventName === "progress") onProgress(data as OptimizeProgressEvent);
+      if (eventName === "result") finalResult = data as OptimizeResponse;
+      if (eventName === "error") {
+        throw new Error(
+          typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail),
+        );
+      }
+    }
+  }
+
+  if (!finalResult) throw new Error("Optimization stream ended without result");
+  return finalResult;
 }
 
 export async function analyzeImage(imageBase64: string): Promise<AIAnalysis & { mode: string }> {
@@ -137,10 +192,42 @@ export async function parseGoalText(
   return res.json();
 }
 
-export async function listExperiments(): Promise<ExperimentSummary[]> {
-  const res = await fetch(`${API_BASE}/experiments`);
+export async function listExperiments(params?: {
+  tag?: string;
+  goal_id?: string;
+  q?: string;
+}): Promise<ExperimentSummary[]> {
+  const qs = new URLSearchParams();
+  if (params?.tag) qs.set("tag", params.tag);
+  if (params?.goal_id) qs.set("goal_id", params.goal_id);
+  if (params?.q) qs.set("q", params.q);
+  const suffix = qs.toString() ? `?${qs}` : "";
+  const res = await fetch(`${API_BASE}/experiments${suffix}`);
   if (!res.ok) await parseError(res);
   return res.json();
+}
+
+export async function fetchHistoryDashboard(): Promise<HistoryDashboard> {
+  const res = await fetch(`${API_BASE}/experiments/dashboard`);
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function patchExperiment(
+  id: string,
+  patch: { name?: string; notes?: string; tags?: string[] },
+): Promise<ExperimentSummary> {
+  const res = await fetch(`${API_BASE}/experiments/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export function experimentReportUrl(id: string): string {
+  return `${API_BASE}/experiments/${id}/report`;
 }
 
 export async function getExperiment(id: string): Promise<ExperimentDetail> {
@@ -218,6 +305,22 @@ export async function reloadPlugins(): Promise<{
   registered_algorithm_ids: string[];
 }> {
   const res = await fetch(`${API_BASE}/plugins/reload`, { method: "POST" });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function uploadPluginZip(file: File): Promise<{
+  installed_files?: string[];
+  loaded_files: string[];
+  failed: { file: string; error: string }[];
+  registered_algorithm_ids: string[];
+}> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await fetch(`${API_BASE}/plugins/upload`, {
+    method: "POST",
+    body: form,
+  });
   if (!res.ok) await parseError(res);
   return res.json();
 }

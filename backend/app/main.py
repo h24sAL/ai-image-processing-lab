@@ -63,4 +63,4 @@ app.include_router(models.router, prefix="/api")
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "version": __version__, "phase": 4}
+    return {"status": "ok", "version": __version__, "phase": 4, "lab_features": "common"}

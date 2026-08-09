@@ -30,6 +30,11 @@ const PRESETS = [
     naturalLanguage: "傷や異物などの欠陥をできるだけ正確に検出したい",
     goalId: "defect_detection",
   },
+  {
+    title: "血管を抽出・強調",
+    naturalLanguage: "眼底や造影画像から血管などの管状構造を抽出したい",
+    goalId: "vessel_extraction",
+  },
 ];
 
 export function OnboardingGuide({

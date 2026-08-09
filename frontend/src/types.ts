@@ -160,6 +160,30 @@ export interface ParsedGoal {
   source: string;
 }
 
+export interface OptimizeProgressEvent {
+  event: string;
+  trial: number;
+  total_trials: number;
+  elapsed_ms: number;
+  best_score?: number | null;
+  best_name?: string | null;
+  current_name?: string | null;
+  current_score?: number | null;
+  current_template?: string[];
+  failed?: number;
+  message?: string;
+  budget_history?: BudgetPoint[];
+}
+
+export interface BudgetPoint {
+  trial: number;
+  score: number;
+  best_score?: number | null;
+  elapsed_ms: number;
+  name?: string;
+  template?: string[];
+}
+
 export interface OptimizeResponse {
   goal_id: string;
   strategy: string;
@@ -179,6 +203,10 @@ export interface OptimizeResponse {
   preview_max_side?: number | null;
   full_res_refined?: boolean;
   used_ground_truth?: boolean;
+  budget_history?: BudgetPoint[];
+  search_backend?: string;
+  total_budget?: number;
+  elapsed_ms?: number;
 }
 
 export interface ParseGoalResponse {
@@ -198,6 +226,30 @@ export interface ExperimentSummary {
   candidate_count: number;
   pareto_front: string[];
   image_hash?: string | null;
+  tags?: string[];
+  notes?: string;
+}
+
+export interface HistoryDashboard {
+  experiment_count: number;
+  score_over_time: {
+    id?: string;
+    name?: string | null;
+    created_at?: string | null;
+    goal_id?: string | null;
+    strategy?: string | null;
+    score: number;
+    tags?: string[];
+  }[];
+  by_goal: { key: string; count: number; mean_score: number; max_score: number }[];
+  by_tag: { key: string; count: number; mean_score: number; max_score: number }[];
+  by_strategy: { key: string; count: number; mean_score: number; max_score: number }[];
+  param_sensitivity: {
+    parameter: string;
+    spread: number;
+    values: { value: string; count: number; mean_score: number }[];
+  }[];
+  recent: ExperimentSummary[];
 }
 
 export interface ExperimentDiff {
@@ -220,5 +272,5 @@ export interface ExperimentDetail extends ExperimentSummary {
   image_base64?: string;
   weights?: Record<string, number>;
   candidates: OptimizeCandidate[];
-  notes?: string | null;
+  budget_history?: BudgetPoint[];
 }

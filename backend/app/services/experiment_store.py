@@ -6,6 +6,7 @@ import io
 import json
 import uuid
 import zipfile
+from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -30,27 +31,169 @@ class ExperimentStore:
         record = self._normalize_for_storage(payload)
         record["id"] = experiment_id
         record["created_at"] = payload.get("created_at") or datetime.now(timezone.utc).isoformat()
+        record["tags"] = self._normalize_tags(record.get("tags"))
+        record["notes"] = record.get("notes") or record.get("memo") or ""
         path = self._path(experiment_id)
         path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
         return self.get(experiment_id, hydrate=True)
 
-    def list(self, *, limit: int = 50) -> list[dict[str, Any]]:
+    def update(self, experiment_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        data = self.get(experiment_id, hydrate=False)
+        allowed = {"name", "tags", "notes", "memo"}
+        for key, value in patch.items():
+            if key not in allowed:
+                continue
+            if key == "tags":
+                data["tags"] = self._normalize_tags(value)
+            elif key == "memo":
+                data["notes"] = value or ""
+            else:
+                data[key] = value
+        path = self._path(experiment_id)
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        return self.get(experiment_id, hydrate=True)
+
+    def list(
+        self,
+        *,
+        limit: int = 50,
+        tag: str | None = None,
+        goal_id: str | None = None,
+        q: str | None = None,
+    ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
+        tag_l = tag.lower().strip() if tag else None
+        goal_l = goal_id.lower().strip() if goal_id else None
+        query = q.lower().strip() if q else None
         for path in sorted(self.root.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
+            tags = self._normalize_tags(data.get("tags"))
+            if tag_l and tag_l not in {t.lower() for t in tags}:
+                continue
+            if goal_l and str(data.get("goal_id") or "").lower() != goal_l:
+                continue
+            if query:
+                hay = " ".join(
+                    [
+                        str(data.get("name") or ""),
+                        str(data.get("notes") or ""),
+                        str(data.get("goal_id") or ""),
+                        str(data.get("strategy") or ""),
+                        " ".join(tags),
+                    ]
+                ).lower()
+                if query not in hay:
+                    continue
             items.append(self._summary(data))
             if len(items) >= limit:
                 break
         return items
+
+    def dashboard(self, *, limit: int = 200) -> dict[str, Any]:
+        raw_items: list[dict[str, Any]] = []
+        for path in sorted(self.root.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            raw_items.append(data)
+            if len(raw_items) >= limit:
+                break
+
+        score_over_time = []
+        by_goal: dict[str, list[float]] = defaultdict(list)
+        by_tag: dict[str, list[float]] = defaultdict(list)
+        by_strategy: dict[str, list[float]] = defaultdict(list)
+        param_buckets: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+
+        for data in reversed(raw_items):  # chronological
+            score = data.get("best_weighted_score")
+            if isinstance(score, (int, float)):
+                score_over_time.append(
+                    {
+                        "id": data.get("id"),
+                        "name": data.get("name"),
+                        "created_at": data.get("created_at"),
+                        "goal_id": data.get("goal_id"),
+                        "strategy": data.get("strategy"),
+                        "score": float(score),
+                        "tags": self._normalize_tags(data.get("tags")),
+                    }
+                )
+                by_goal[str(data.get("goal_id") or "unknown")].append(float(score))
+                by_strategy[str(data.get("strategy") or "unknown")].append(float(score))
+                for tag in self._normalize_tags(data.get("tags")):
+                    by_tag[tag].append(float(score))
+
+            for cand in data.get("candidates") or []:
+                cscore = cand.get("weighted_score")
+                if not isinstance(cscore, (int, float)):
+                    continue
+                for step in cand.get("steps") or []:
+                    algo = step.get("algorithm_id") or "step"
+                    for pkey, pval in (step.get("parameters") or {}).items():
+                        key = f"{algo}.{pkey}"
+                        param_buckets[key][str(pval)].append(float(cscore))
+
+        def _agg(mapping: dict[str, list[float]]) -> list[dict[str, Any]]:
+            out = []
+            for key, values in mapping.items():
+                out.append(
+                    {
+                        "key": key,
+                        "count": len(values),
+                        "mean_score": sum(values) / len(values),
+                        "max_score": max(values),
+                    }
+                )
+            out.sort(key=lambda x: x["mean_score"], reverse=True)
+            return out
+
+        sensitivity = []
+        for param, buckets in param_buckets.items():
+            if len(buckets) < 2:
+                continue
+            stats = []
+            for value, scores in buckets.items():
+                stats.append(
+                    {
+                        "value": value,
+                        "count": len(scores),
+                        "mean_score": sum(scores) / len(scores),
+                    }
+                )
+            stats.sort(key=lambda x: x["mean_score"], reverse=True)
+            spread = stats[0]["mean_score"] - stats[-1]["mean_score"]
+            sensitivity.append(
+                {
+                    "parameter": param,
+                    "spread": spread,
+                    "values": stats[:8],
+                }
+            )
+        sensitivity.sort(key=lambda x: x["spread"], reverse=True)
+
+        return {
+            "experiment_count": len(raw_items),
+            "score_over_time": score_over_time,
+            "by_goal": _agg(by_goal),
+            "by_tag": _agg(by_tag),
+            "by_strategy": _agg(by_strategy),
+            "param_sensitivity": sensitivity[:20],
+            "recent": [self._summary(d) for d in raw_items[:20]],
+        }
 
     def get(self, experiment_id: str, *, hydrate: bool = True) -> dict[str, Any]:
         path = self._path(experiment_id)
         if not path.exists():
             raise KeyError(f"Experiment not found: {experiment_id}")
         data = json.loads(path.read_text(encoding="utf-8"))
+        data["tags"] = self._normalize_tags(data.get("tags"))
+        if data.get("notes") is None:
+            data["notes"] = data.get("memo") or ""
         if hydrate:
             return self._hydrate(data)
         return data
@@ -122,7 +265,6 @@ class ExperimentStore:
                 if name.startswith("assets/") and name.endswith(".png"):
                     digest = Path(name).stem
                     self.assets.put_bytes(zf.read(name))
-                    # ensure filename hash consistency if mismatched
                     _ = digest
         data.pop("id", None)
         return self.create(data)
@@ -132,6 +274,10 @@ class ExperimentStore:
         if record.get("image_base64") and not record.get("image_hash"):
             record["image_hash"] = self.assets.put_base64(record["image_base64"])
         record.pop("image_base64", None)
+        record["tags"] = self._normalize_tags(record.get("tags"))
+        if record.get("memo") and not record.get("notes"):
+            record["notes"] = record["memo"]
+        record.pop("memo", None)
 
         normalized_candidates = []
         for cand in record.get("candidates", []):
@@ -139,7 +285,6 @@ class ExperimentStore:
             if item.get("output_base64") and not item.get("output_hash"):
                 item["output_hash"] = self.assets.put_base64(item["output_base64"])
             item.pop("output_base64", None)
-            # Drop bulky per-step previews if present
             steps = []
             for step in item.get("steps", []):
                 s = dict(step)
@@ -174,6 +319,22 @@ class ExperimentStore:
         return self.root / f"{safe}.json"
 
     @staticmethod
+    def _normalize_tags(tags: Any) -> list[str]:
+        if not tags:
+            return []
+        if isinstance(tags, str):
+            parts = [p.strip() for p in tags.replace(";", ",").split(",")]
+            return [p for p in parts if p]
+        if isinstance(tags, list):
+            out: list[str] = []
+            for t in tags:
+                s = str(t).strip()
+                if s and s not in out:
+                    out.append(s)
+            return out
+        return []
+
+    @staticmethod
     def _best_metrics(data: dict[str, Any]) -> dict[str, float]:
         best_name = data.get("best_by_weighted_score")
         for cand in data.get("candidates", []):
@@ -198,4 +359,6 @@ class ExperimentStore:
             "candidate_count": len(data.get("candidates", [])),
             "pareto_front": data.get("pareto_front", []),
             "image_hash": data.get("image_hash"),
+            "tags": ExperimentStore._normalize_tags(data.get("tags")),
+            "notes": data.get("notes") or "",
         }

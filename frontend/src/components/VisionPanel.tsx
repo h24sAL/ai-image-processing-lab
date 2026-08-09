@@ -8,6 +8,7 @@ import {
   runDetection,
   runOcr,
   toDataUrl,
+  uploadPluginZip,
 } from "../api";
 import type { Algorithm, PipelineStep } from "../types";
 
@@ -235,6 +236,34 @@ export function VisionPanel({
             <button type="button" disabled={busy} onClick={handleReloadPlugins}>
               Reload Plugins
             </button>
+            <label className="upload-inline">
+              Upload Plugin ZIP
+              <input
+                type="file"
+                accept=".zip,application/zip"
+                disabled={busy}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.currentTarget.value = "";
+                  if (!file) return;
+                  onBusy(true);
+                  onError(null);
+                  try {
+                    const report = await uploadPluginZip(file);
+                    await refreshPlugins();
+                    onAlgorithmsChanged();
+                    const installed = report.installed_files?.join(", ") ?? "";
+                    setModelStatus(
+                      `plugins: ${installed || report.loaded_files.join(", ")} · ids: ${report.registered_algorithm_ids.join(", ")}`,
+                    );
+                  } catch (err) {
+                    onError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    onBusy(false);
+                  }
+                }}
+              />
+            </label>
           </div>
           <ul className="note-list">
             {plugins.length === 0 && <li>プラグインアルゴリズムは未登録です。</li>}

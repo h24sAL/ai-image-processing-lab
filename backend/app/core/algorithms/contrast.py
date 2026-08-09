@@ -13,11 +13,50 @@ from app.core.image_utils import ensure_grayscale, to_bgr
 
 
 @register_algorithm
+class HistogramEqualization(BaseAlgorithm):
+    id = "histogram_equalization"
+    name = "Histogram Equalization"
+    category = "Contrast / Intensity"
+    description = (
+        "Global histogram equalization (諧調平坦化). "
+        "Spreads intensity across the full range; may amplify noise."
+    )
+    phase = 4
+    tags = ["histogram", "equalization", "contrast"]
+    parameters = [
+        ParameterDefinition(
+            name="mode",
+            label="Mode",
+            type=ParameterType.SELECT,
+            default="luminance",
+            options=["luminance", "grayscale"],
+            description="luminance=equalize L in LAB; grayscale=convert then equalize.",
+        ),
+    ]
+
+    def apply(self, image: np.ndarray, params: dict[str, Any]) -> np.ndarray:
+        mode = str(params["mode"])
+        if mode == "grayscale" or image.ndim == 2 or (
+            image.ndim == 3 and image.shape[2] == 1
+        ):
+            gray = ensure_grayscale(image)
+            return to_bgr(cv2.equalizeHist(gray))
+
+        lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
+        l, a, b = cv2.split(lab)
+        l2 = cv2.equalizeHist(l)
+        return cv2.cvtColor(cv2.merge([l2, a, b]), cv2.COLOR_LAB2BGR)
+
+
+@register_algorithm
 class CLAHE(BaseAlgorithm):
     id = "clahe"
     name = "CLAHE"
     category = "Contrast / Intensity"
-    description = "Contrast Limited Adaptive Histogram Equalization."
+    description = (
+        "Contrast Limited Adaptive Histogram Equalization "
+        "(局所諧調補正。グローバル平坦化よりノイズ増幅を抑えやすい)."
+    )
     parameters = [
         ParameterDefinition(
             name="clip_limit",
