@@ -402,10 +402,365 @@ button.danger {
   margin-top: 1rem;
 }
 
+.optimize-grid {
+  display: grid;
+  grid-template-columns: 0.9fr 1.4fr;
+  gap: 1rem;
+  margin-top: 0.8rem;
+}
+
+.optimize-controls {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+}
+
+.weights {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.weights h3 {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.mono {
+  font-family: "IBM Plex Mono", monospace;
+}
+
+.optimize-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.55rem;
+  margin-bottom: 0.8rem;
+}
+
+.optimize-summary div {
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  padding: 0.45rem 0.6rem;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.optimize-summary dt {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.optimize-summary dd {
+  margin: 0.15rem 0 0;
+  font-weight: 700;
+}
+
+.pareto {
+  margin-bottom: 0.9rem;
+}
+
+.pareto svg {
+  width: 100%;
+  max-width: 480px;
+  height: auto;
+  display: block;
+}
+
+.pareto__bg {
+  fill: rgba(0, 0, 0, 0.2);
+}
+
+.pareto__axis {
+  stroke: rgba(180, 210, 190, 0.35);
+  stroke-width: 1;
+}
+
+.pareto__label {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+.pareto__front {
+  fill: none;
+  stroke: rgba(210, 255, 77, 0.7);
+  stroke-width: 1.5;
+}
+
+.pareto__point {
+  fill: rgba(155, 176, 164, 0.8);
+}
+
+.pareto__point--front {
+  fill: var(--accent);
+}
+
+.score-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+}
+
+.score-card {
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  padding: 0.65rem;
+  background: rgba(0, 0, 0, 0.16);
+  display: grid;
+  gap: 0.45rem;
+}
+
+.score-card--pareto {
+  border-color: rgba(210, 255, 77, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(210, 255, 77, 0.15);
+}
+
+.score-card--recommended {
+  border-color: rgba(62, 207, 142, 0.65);
+  box-shadow: inset 0 0 0 1px rgba(62, 207, 142, 0.25);
+}
+
+.field textarea {
+  width: 100%;
+  border-radius: 0.55rem;
+  border: 1px solid var(--line);
+  background: #0d1411;
+  color: var(--ink);
+  padding: 0.55rem 0.65rem;
+  resize: vertical;
+  min-height: 4.5rem;
+}
+
+.ai-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.8rem;
+}
+
+.ai-card {
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  padding: 0.75rem;
+  background: rgba(0, 0, 0, 0.16);
+  display: grid;
+  gap: 0.45rem;
+}
+
+.ai-card h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.ai-card--accent {
+  border-color: rgba(62, 207, 142, 0.45);
+}
+
+.level-list,
+.note-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.level-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.8rem;
+}
+
+.level {
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+}
+
+.level--high {
+  color: #ffb4a2;
+  border-color: rgba(255, 180, 162, 0.45);
+}
+
+.level--medium {
+  color: var(--accent);
+  border-color: rgba(210, 255, 77, 0.35);
+}
+
+.level--low {
+  color: var(--accent-2);
+  border-color: rgba(62, 207, 142, 0.35);
+}
+
+.note-list li {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.vision-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.8rem;
+  margin-top: 0.8rem;
+}
+
+.vision-result {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.vision-result img {
+  width: 100%;
+  max-height: 200px;
+  object-fit: contain;
+  border-radius: 0.5rem;
+  background: #070b09;
+}
+
+.ocr-text {
+  margin: 0;
+  padding: 0.55rem;
+  border-radius: 0.55rem;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--line);
+  white-space: pre-wrap;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.8rem;
+  max-height: 160px;
+  overflow: auto;
+}
+
+.onboarding__steps {
+  margin: 0.8rem 0;
+  padding-left: 1.2rem;
+  color: var(--muted);
+}
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.65rem;
+}
+
+.preset-card {
+  display: grid;
+  gap: 0.35rem;
+  text-align: left;
+  border-radius: 0.85rem;
+  padding: 0.75rem;
+}
+
+.preset-card strong {
+  font-size: 0.95rem;
+}
+
+.upload-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.45rem 0.85rem;
+  cursor: pointer;
+}
+
+.upload-inline input {
+  display: none;
+}
+
+.diff-box {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.8rem 0;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+}
+
+.score-card header {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.score-card h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.score-card img {
+  width: 100%;
+  max-height: 160px;
+  object-fit: contain;
+  border-radius: 0.5rem;
+  background: #070b09;
+}
+
+.obj-scores {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.obj-scores li {
+  display: grid;
+  grid-template-columns: 1fr 2fr auto;
+  gap: 0.35rem;
+  align-items: center;
+  font-size: 0.75rem;
+  font-family: "IBM Plex Mono", monospace;
+}
+
+.history-layout {
+  display: grid;
+  grid-template-columns: 0.9fr 1.4fr;
+  gap: 0.9rem;
+  margin-top: 0.8rem;
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+  max-height: 520px;
+  overflow: auto;
+}
+
+.history-item {
+  width: 100%;
+  display: grid;
+  gap: 0.15rem;
+  text-align: left;
+  border-radius: 0.75rem;
+  padding: 0.55rem 0.7rem;
+}
+
+.history-item--active {
+  border-color: rgba(210, 255, 77, 0.5);
+  background: rgba(210, 255, 77, 0.08);
+}
+
 @media (max-width: 960px) {
   .layout,
-  .pipeline-layout {
+  .pipeline-layout,
+  .optimize-grid,
+  .history-layout {
     grid-template-columns: 1fr;
+  }
+
+  .optimize-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .hero {

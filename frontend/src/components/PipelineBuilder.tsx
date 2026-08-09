@@ -67,7 +67,7 @@ export function PipelineBuilder({
               const algo = byId[step.algorithm_id];
               return (
                 <li
-                  key={step.step_id}
+                  key={step.step_id ?? `${step.algorithm_id}-${index}`}
                   className={
                     index === selectedIndex
                       ? "step step--active"

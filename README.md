@@ -3,37 +3,25 @@
 画像処理アルゴリズムを探索・評価するための実験プラットフォームです。  
 **「AIが最適と言ったから最適」ではなく、実際の処理結果を定量評価したうえで比較・解釈します。**
 
-## Phase 1（現在）
+## 現在（Phase 4 + Lab Hardening）
 
-- 画像入力（PNG / JPEG / BMP / WebP）と基本メタデータ表示
-- 処理: Grayscale, Gaussian, Median, Bilateral, Sobel, Canny, Otsu, CLAHE
-- Pipeline Builder（追加 / 削除 / 並び替え / パラメータ変更 / 有効無効）
-- 評価: MSE, PSNR, SSIM, Edge Density, Processing Time
-- Original / Candidate A–C の比較表示
-
-## 技術構成
-
-| Layer | Stack |
-| --- | --- |
-| Frontend | React + TypeScript |
-| Backend | FastAPI |
-| Processing | OpenCV / NumPy / scikit-image |
-| Evaluation | 独立した Evaluation Engine |
+- Ground Truth: マスク / BBox → Precision / Recall / F1 / IoU / Dice / mAP
+- 実験保存: 画像は SHA256 アセット参照（base64 埋め込みを廃止）
+- 実験 Diff / ZIP Export・Import
+- Optimize: プレビュー縮小探索 → Top候補のフル解像度 refine
+- Model Pack: One-click bootstrap（OpenCV 4.x Haar/HOG + contour 常時）
+- 初回オンボーディング導線
 
 ## セットアップ
-
-### Backend
 
 ```bash
 cd backend
 python -m venv .venv
-# Windows
 .\.venv\Scripts\activate
 pip install -r requirements.txt
+# OpenCV は 4.x を推奨（Haar/HOG 同梱）
 uvicorn app.main:app --reload --port 8000
 ```
-
-### Frontend
 
 ```bash
 cd frontend
@@ -41,19 +29,20 @@ npm install
 npm run dev
 ```
 
-Frontend: http://localhost:5173  
-API docs: http://localhost:8000/docs
-
-### Tests
+Optional:
 
 ```bash
-cd backend
-pytest -q
+pip install -r requirements-phase4.txt  # pytesseract, onnxruntime
 ```
 
-## 設計方針（抜粋）
+## 使い方（最短）
 
-1. Phase 1 完了前に Phase 2 以降を実装しない
-2. アルゴリズム / Pipeline / Evaluation / AI を分離する
-3. パラメータ定義は統一スキーマで管理し、UI を動的生成する
-4. AI サービスは Phase 3 用に独立スタブのみ用意（評価エンジンとは非結合）
+1. 画像アップロード
+2. オンボーディングの用途プリセットを選ぶ
+3. 必要なら正解マスクを添付
+4. Optimize → Best を Pipeline に適用
+5. Experiments で Diff / Export
+
+## 設計方針
+
+処理 → 定量評価 → 比較 → AI解釈。AI はランキングを上書きしません。

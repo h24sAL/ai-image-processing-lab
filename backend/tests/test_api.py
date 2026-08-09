@@ -20,7 +20,48 @@ def _encode_png(image: np.ndarray) -> str:
 def test_health() -> None:
     response = client.get("/api/health")
     assert response.status_code == 200
-    assert response.json()["phase"] == 1
+    assert response.json()["phase"] == 4
+
+
+def test_list_goals() -> None:
+    response = client.get("/api/goals")
+    assert response.status_code == 200
+    ids = {item["id"] for item in response.json()}
+    assert "edge_detection" in ids
+
+
+def test_optimize_and_list_experiments() -> None:
+    image = np.random.default_rng(3).integers(0, 256, size=(48, 48, 3), dtype=np.uint8)
+    payload = {
+        "image_base64": _encode_png(image),
+        "goal_id": "edge_detection",
+        "strategy": "random",
+        "max_candidates": 3,
+        "max_trials_per_template": 1,
+        "seed": 7,
+        "save_experiment": True,
+        "experiment_name": "api-test",
+        "include_ai": True,
+    }
+    response = client.post("/api/optimize/run", json=payload)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["candidates"]
+    assert body["experiment_id"]
+    assert body["best_by_weighted_score"]
+    assert "objective_scores" in body["candidates"][0]
+    assert body["ai_recommendation"]["recommended_candidate"] == body["best_by_weighted_score"]
+
+    listed = client.get("/api/experiments")
+    assert listed.status_code == 200
+    assert any(item["id"] == body["experiment_id"] for item in listed.json())
+
+    detail = client.get(f"/api/experiments/{body['experiment_id']}")
+    assert detail.status_code == 200
+    assert detail.json()["goal_id"] == "edge_detection"
+
+    deleted = client.delete(f"/api/experiments/{body['experiment_id']}")
+    assert deleted.status_code == 200
 
 
 def test_list_algorithms_includes_phase1() -> None:

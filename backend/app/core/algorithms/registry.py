@@ -13,10 +13,16 @@ class AlgorithmRegistry:
     def __init__(self) -> None:
         self._algorithms: dict[str, BaseAlgorithm] = {}
 
-    def register(self, algorithm: BaseAlgorithm) -> None:
-        if algorithm.id in self._algorithms:
-            raise ValueError(f"Algorithm already registered: {algorithm.id}")
+    def register(self, algorithm: BaseAlgorithm, *, overwrite: bool = False) -> None:
+        if algorithm.id in self._algorithms and not overwrite:
+            existing = self._algorithms[algorithm.id]
+            # Allow plugin reloads to replace previous plugin registrations.
+            if not (algorithm.source == "plugin" and existing.source == "plugin"):
+                raise ValueError(f"Algorithm already registered: {algorithm.id}")
         self._algorithms[algorithm.id] = algorithm
+
+    def unregister(self, algorithm_id: str) -> None:
+        self._algorithms.pop(algorithm_id, None)
 
     def get(self, algorithm_id: str) -> BaseAlgorithm:
         try:

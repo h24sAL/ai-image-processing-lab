@@ -40,6 +40,9 @@ class BaseAlgorithm(ABC):
     category: str
     description: str
     parameters: list[ParameterDefinition] = []
+    phase: int = 1
+    source: str = "builtin"  # builtin | plugin | optional
+    tags: list[str] = []
 
     def validate_params(self, params: dict[str, Any]) -> dict[str, Any]:
         """Merge defaults and validate against parameter definitions."""
@@ -87,6 +90,9 @@ class BaseAlgorithm(ABC):
             "category": self.category,
             "description": self.description,
             "parameters": [p.model_dump() for p in self.parameters],
+            "phase": self.phase,
+            "source": self.source,
+            "tags": list(self.tags),
         }
 
     @abstractmethod

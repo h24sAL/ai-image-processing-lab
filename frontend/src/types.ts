@@ -19,6 +19,9 @@ export interface Algorithm {
   category: string;
   description: string;
   parameters: ParameterDefinition[];
+  phase?: number;
+  source?: string;
+  tags?: string[];
 }
 
 export interface ImageInfo {
@@ -31,7 +34,7 @@ export interface ImageInfo {
 }
 
 export interface PipelineStep {
-  step_id: string;
+  step_id?: string;
   algorithm_id: string;
   parameters: Record<string, unknown>;
   enabled: boolean;
@@ -76,4 +79,146 @@ export interface CompareResponse {
 export interface CandidateDraft {
   name: string;
   steps: PipelineStep[];
+}
+
+export interface GoalObjective {
+  id: string;
+  label: string;
+  metric: string;
+  direction: "maximize" | "minimize";
+}
+
+export interface GoalDefinition {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  metrics: string[];
+  objectives: GoalObjective[];
+  default_weights: Record<string, number>;
+  pipeline_templates: string[][];
+}
+
+export interface OptimizeCandidate {
+  name: string;
+  template: string[];
+  steps: PipelineStep[];
+  output_base64?: string | null;
+  output_hash?: string | null;
+  total_elapsed_ms: number;
+  evaluation: EvaluationResult;
+  objective_scores: Record<string, number>;
+  weighted_score: number;
+  is_pareto_optimal: boolean;
+  error?: string | null;
+}
+
+export interface AIAnalysis {
+  mode: string;
+  features: Record<string, number | string>;
+  levels: Record<string, string>;
+  narrative: string;
+}
+
+export interface AIRecommendation {
+  recommended_candidate: string | null;
+  recommendation_score: number | null;
+  pipeline_summary: string[];
+  reason: string;
+  comparison_notes: string[];
+  caution: string;
+  source: string;
+}
+
+export interface AIExplanation {
+  summary: string;
+  source: string;
+  best_pipeline: string[];
+  best_score?: number | null;
+  best_time_ms?: number | null;
+}
+
+export interface AIOptimizationSuggestion {
+  goal_id: string;
+  strategy: string;
+  max_trials_per_template: number;
+  weights: Record<string, number>;
+  preferred_algorithms: string[];
+  notes: string[];
+}
+
+export interface ParsedGoal {
+  goal_id: string;
+  confidence: number;
+  interpreted_goal: string;
+  important_metrics: string[];
+  suggested_algorithms: string[];
+  suggested_weights: Record<string, number>;
+  suggested_strategy: string;
+  rationale: string;
+  matched_keywords: string[];
+  source: string;
+}
+
+export interface OptimizeResponse {
+  goal_id: string;
+  strategy: string;
+  weights: Record<string, number>;
+  candidates: OptimizeCandidate[];
+  pareto_front: string[];
+  best_by_weighted_score: string | null;
+  trials_evaluated: number;
+  trials_failed: number;
+  experiment_id: string | null;
+  ai_mode?: string | null;
+  ai_analysis?: AIAnalysis | null;
+  ai_recommendation?: AIRecommendation | null;
+  ai_explanation?: AIExplanation | null;
+  ai_optimization_suggestion?: AIOptimizationSuggestion | null;
+  parsed_goal?: ParsedGoal | null;
+  preview_max_side?: number | null;
+  full_res_refined?: boolean;
+  used_ground_truth?: boolean;
+}
+
+export interface ParseGoalResponse {
+  mode: string;
+  parsed: ParsedGoal;
+  optimization_suggestion?: AIOptimizationSuggestion | null;
+}
+
+export interface ExperimentSummary {
+  id: string;
+  name?: string | null;
+  goal_id?: string | null;
+  strategy?: string | null;
+  created_at?: string | null;
+  best_by_weighted_score?: string | null;
+  best_weighted_score?: number | null;
+  candidate_count: number;
+  pareto_front: string[];
+  image_hash?: string | null;
+}
+
+export interface ExperimentDiff {
+  left: ExperimentSummary;
+  right: ExperimentSummary;
+  score_delta: {
+    left?: number | null;
+    right?: number | null;
+    delta?: number | null;
+  };
+  metric_delta: Record<
+    string,
+    { left?: number | null; right?: number | null; delta?: number | null }
+  >;
+  same_goal: boolean;
+  same_input_image: boolean;
+}
+
+export interface ExperimentDetail extends ExperimentSummary {
+  image_base64?: string;
+  weights?: Record<string, number>;
+  candidates: OptimizeCandidate[];
+  notes?: string | null;
 }

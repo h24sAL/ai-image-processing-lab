@@ -11,6 +11,8 @@ backend/.venv/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+frontend/tsconfig.tsbuildinfo
+*.tsbuildinfo
 
 # Caches / temp
 .cache/
@@ -29,3 +31,9 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+# Local experiment history / assets / models
+backend/data/experiments/
+backend/data/assets/
+backend/models/manifest.json
+backend/models/*.onnx
