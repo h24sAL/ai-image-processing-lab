@@ -15,7 +15,19 @@ import type {
   PipelineStep,
 } from "./types";
 
-const API_BASE = "/api";
+/**
+ * In Vite dev, call the API directly (bypass the Windows-flaky /api proxy).
+ * Override with VITE_API_BASE; production builds default to same-origin `/api`.
+ */
+const API_BASE = (
+  import.meta.env.VITE_API_BASE?.trim() ||
+  (import.meta.env.DEV ? "http://127.0.0.1:8000/api" : "/api")
+).replace(/\/$/, "");
+
+/** Default ceiling so a dead/orphaned API cannot leave the UI busy forever. */
+const DEFAULT_FETCH_TIMEOUT_MS = 180_000;
+/** Upload should fail fast if the Vite proxy cannot reach a healthy API. */
+const UPLOAD_FETCH_TIMEOUT_MS = 60_000;
 
 async function parseError(response: Response): Promise<never> {
   let detail = response.statusText;
@@ -26,6 +38,41 @@ async function parseError(response: Response): Promise<never> {
     // ignore
   }
   throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+}
+
+async function apiFetch(
+  input: string,
+  init: RequestInit = {},
+  timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+): Promise<Response> {
+  const timeoutSignal =
+    typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined;
+  try {
+    return await fetch(input, {
+      ...init,
+      signal: init.signal ?? timeoutSignal,
+    });
+  } catch (err) {
+    if (
+      err instanceof DOMException &&
+      (err.name === "TimeoutError" || err.name === "AbortError")
+    ) {
+      throw new Error(
+        `Request timed out after ${Math.round(timeoutMs / 1000)}s. The API may be stuck or down — check that http://127.0.0.1:8000/api/health responds.`,
+      );
+    }
+    if (
+      err instanceof TypeError ||
+      (err instanceof Error && /failed to fetch|networkerror|load failed/i.test(err.message))
+    ) {
+      throw new Error(
+        "API unreachable (proxy/network). Confirm http://127.0.0.1:8000/api/health and Vite on :5173, then hard-refresh.",
+      );
+    }
+    throw err;
+  }
 }
 
 export async function fetchAlgorithms(): Promise<Algorithm[]> {
@@ -45,10 +92,14 @@ export async function uploadImage(
 ): Promise<{ image_id: string; info: ImageInfo; preview_base64: string }> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(`${API_BASE}/images/upload`, {
-    method: "POST",
-    body: form,
-  });
+  const res = await apiFetch(
+    `${API_BASE}/images/upload`,
+    {
+      method: "POST",
+      body: form,
+    },
+    UPLOAD_FETCH_TIMEOUT_MS,
+  );
   if (!res.ok) await parseError(res);
   return res.json();
 }
@@ -57,7 +108,7 @@ export async function runPipeline(
   imageBase64: string,
   steps: PipelineStep[],
 ): Promise<PipelineRunResponse> {
-  const res = await fetch(`${API_BASE}/pipeline/run`, {
+  const res = await apiFetch(`${API_BASE}/pipeline/run`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -241,9 +292,17 @@ export async function deleteExperiment(id: string): Promise<void> {
   if (!res.ok) await parseError(res);
 }
 
-export function toDataUrl(base64: string): string {
+export function toDataUrl(base64: string | null | undefined): string {
+  if (!base64) return "";
   if (base64.startsWith("data:")) return base64;
-  return `data:image/png;base64,${base64}`;
+  // Strip whitespace; upload previews are JPEG (`/9j/…`), pipeline outputs PNG (`iVBOR…`).
+  const raw = base64.trim();
+  const mime = raw.startsWith("/9j/")
+    ? "image/jpeg"
+    : raw.startsWith("iVBOR")
+      ? "image/png"
+      : "image/png";
+  return `data:${mime};base64,${raw}`;
 }
 
 export async function fetchVisionCapabilities(): Promise<{

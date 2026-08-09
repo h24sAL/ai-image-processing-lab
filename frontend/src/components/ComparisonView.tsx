@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { CompareResponse, PipelineRunResponse } from "../types";
+import type { CompareResponse, OptimizeResponse, PipelineRunResponse } from "../types";
 import { toDataUrl } from "../api";
 import { formatMetric } from "../utils/pipeline";
 
@@ -7,9 +7,15 @@ interface Props {
   originalBase64: string | null;
   runResult: PipelineRunResponse | null;
   compareResult: CompareResponse | null;
+  optimizeResult?: OptimizeResponse | null;
 }
 
-export function ComparisonView({ originalBase64, runResult, compareResult }: Props) {
+export function ComparisonView({
+  originalBase64,
+  runResult,
+  compareResult,
+  optimizeResult = null,
+}: Props) {
   const [abStep, setAbStep] = useState(0);
   const cards: {
     title: string;
@@ -36,6 +42,15 @@ export function ComparisonView({ originalBase64, runResult, compareResult }: Pro
         scoreValue: formatMetric(candidate.evaluation.metrics.ssim),
       });
     }
+  } else if (optimizeResult?.candidates?.length) {
+    for (const candidate of optimizeResult.candidates) {
+      cards.push({
+        title: candidate.name,
+        image: candidate.output_base64 ?? null,
+        scoreLabel: "Score",
+        scoreValue: formatMetric(candidate.weighted_score),
+      });
+    }
   } else if (runResult) {
     cards.push({
       title: "Pipeline Output",
@@ -45,29 +60,34 @@ export function ComparisonView({ originalBase64, runResult, compareResult }: Pro
     });
   }
 
+  const emptyHint = !originalBase64
+    ? "画像をアップロードしてください。その後 Manual で Run Pipeline、または Optimize を実行するとここに結果が並びます。"
+    : "Manual: Pipeline を組んで Run Pipeline、または Candidate を保存して Compare A/B/C。Optimize タブの結果もここに表示されます。";
+
   return (
     <section className="panel panel--wide">
       <header className="panel__header">
         <h2>Comparison</h2>
-        <p>Original と Candidate A–C を並べて比較</p>
+        <p>Original と Run / Compare / Optimize の出力を並べて比較</p>
       </header>
 
       {cards.length === 0 ? (
-        <p className="muted">画像を読み込み、Pipeline を実行してください。</p>
+        <p className="muted">{emptyHint}</p>
+      ) : cards.length === 1 && originalBase64 && !runResult && !compareResult && !optimizeResult ? (
+        <>
+          <div className="compare-grid">
+            {cards.map((card) => (
+              <CompareCard key={card.title} card={card} />
+            ))}
+          </div>
+          <p className="muted" style={{ marginTop: "0.75rem" }}>
+            まだ出力がありません。Manual で Run Pipeline / Compare A/B/C、または Optimize を実行してください。
+          </p>
+        </>
       ) : (
         <div className="compare-grid">
           {cards.map((card) => (
-            <article key={card.title} className="compare-card">
-              <h3>{card.title}</h3>
-              {card.image ? (
-                <img src={toDataUrl(card.image)} alt={card.title} />
-              ) : (
-                <div className="placeholder">No image</div>
-              )}
-              <p>
-                {card.scoreLabel}: <strong>{card.scoreValue}</strong>
-              </p>
-            </article>
+            <CompareCard key={card.title} card={card} />
           ))}
         </div>
       )}
@@ -95,6 +115,31 @@ export function ComparisonView({ originalBase64, runResult, compareResult }: Pro
         />
       )}
     </section>
+  );
+}
+
+function CompareCard({
+  card,
+}: {
+  card: {
+    title: string;
+    image: string | null;
+    scoreLabel: string;
+    scoreValue: string;
+  };
+}) {
+  return (
+    <article className="compare-card">
+      <h3>{card.title}</h3>
+      {card.image ? (
+        <img src={toDataUrl(card.image)} alt={card.title} />
+      ) : (
+        <div className="placeholder">No image</div>
+      )}
+      <p>
+        {card.scoreLabel}: <strong>{card.scoreValue}</strong>
+      </p>
+    </article>
   );
 }
 

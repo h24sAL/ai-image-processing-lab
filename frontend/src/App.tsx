@@ -133,15 +133,20 @@ export default function App() {
     setError(null);
     try {
       const result = await uploadImage(file);
+      // Unlock actions before committing preview state. If JPEG preview render
+      // were ever to throw, busy must not stay latched from the upload path.
+      setBusy(false);
+      // Interactive lab uses server preview JPEG (downscaled). Full bytes stay
+      // in the API image store under image_id; do not POST the original file
+      // base64 here — that ballooned JSON and broke Run Pipeline on Windows.
       setImageBase64(result.preview_base64);
       setImageInfo(result.info);
       setRunResult(null);
       setCompareResult(null);
       setOptimizeResult(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
       setBusy(false);
+      setError(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -532,7 +537,7 @@ export default function App() {
         <>
           <div className="hero__actions" style={{ marginBottom: "1rem" }}>
             <button type="button" className="primary" disabled={busy} onClick={handleRun}>
-              Run Pipeline
+              {busy ? "Running…" : "Run Pipeline"}
             </button>
             <button type="button" disabled={busy} onClick={handleCompare}>
               Compare A/B/C
@@ -572,6 +577,7 @@ export default function App() {
             originalBase64={imageBase64}
             runResult={runResult}
             compareResult={compareResult}
+            optimizeResult={optimizeResult}
           />
         </>
       )}
@@ -656,6 +662,12 @@ export default function App() {
               aiMode={liveAnalysis?.mode}
             />
           )}
+          <ComparisonView
+            originalBase64={imageBase64}
+            runResult={runResult}
+            compareResult={compareResult}
+            optimizeResult={optimizeResult}
+          />
         </>
       )}
 

@@ -11,7 +11,7 @@ from app.core.image_io import (
     SUPPORTED_EXTENSIONS,
     decode_image_bytes,
     extract_image_info,
-    image_to_base64_png,
+    image_to_preview_base64,
 )
 from app.schemas.models import ImageInfoSchema, ImageUploadResponse
 
@@ -43,10 +43,12 @@ async def upload_image(file: UploadFile = File(...)) -> ImageUploadResponse:
     image_id = str(uuid.uuid4())
     _IMAGE_STORE[image_id] = data
 
+    # Preview is intentionally downscaled; ``info`` still reflects the original pixels.
+    # Full bytes remain in ``_IMAGE_STORE`` for later phases.
     return ImageUploadResponse(
         image_id=image_id,
         info=ImageInfoSchema(**info.to_dict()),
-        preview_base64=image_to_base64_png(image),
+        preview_base64=image_to_preview_base64(image),
     )
 
 
@@ -60,5 +62,5 @@ def get_image(image_id: str) -> dict:
     return {
         "image_id": image_id,
         "info": info.to_dict(),
-        "preview_base64": image_to_base64_png(image),
+        "preview_base64": image_to_preview_base64(image),
     }

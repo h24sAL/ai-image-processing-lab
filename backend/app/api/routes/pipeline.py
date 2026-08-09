@@ -5,7 +5,12 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 
 from app.core.evaluation import EvaluationEngine
-from app.core.image_io import base64_to_image, image_to_base64_png
+from app.core.image_io import (
+    DEFAULT_PREVIEW_MAX_SIDE,
+    base64_to_image,
+    downscale_image,
+    image_to_response_base64,
+)
 from app.core.pipeline import PipelineEngine, PipelineStep
 from app.schemas.models import (
     CandidateResultSchema,
@@ -42,7 +47,9 @@ def _serialize_steps(result) -> list[StepResultSchema]:
                 parameters=step.parameters,
                 enabled=step.enabled,
                 elapsed_ms=step.elapsed_ms,
-                image_base64=image_to_base64_png(step.image) if step.image is not None else None,
+                image_base64=(
+                    image_to_response_base64(step.image) if step.image is not None else None
+                ),
                 error=step.error,
             )
         )
@@ -52,7 +59,12 @@ def _serialize_steps(result) -> list[StepResultSchema]:
 @router.post("/run", response_model=PipelineRunResponse)
 def run_pipeline(request: PipelineRunRequest) -> PipelineRunResponse:
     try:
-        image = base64_to_image(request.image_base64)
+        # Interactive lab contract: same cap as upload preview. Avoids multi-MB
+        # PNG/JPEG JSON and Windows connection resets on full-resolution POSTs.
+        image = downscale_image(
+            base64_to_image(request.image_base64),
+            max_side=DEFAULT_PREVIEW_MAX_SIDE,
+        )
         engine = PipelineEngine()
         result = engine.execute(
             image,
@@ -75,10 +87,10 @@ def run_pipeline(request: PipelineRunRequest) -> PipelineRunResponse:
 
     intermediates = []
     if request.keep_intermediates:
-        intermediates = [image_to_base64_png(img) for img in result.intermediate_images]
+        intermediates = [image_to_response_base64(img) for img in result.intermediate_images]
 
     return PipelineRunResponse(
-        output_base64=image_to_base64_png(result.output_image),
+        output_base64=image_to_response_base64(result.output_image),
         total_elapsed_ms=result.total_elapsed_ms,
         steps=_serialize_steps(result),
         intermediate_base64=intermediates,
@@ -94,7 +106,10 @@ def compare_pipelines(request: CompareRequest) -> CompareResponse:
         raise HTTPException(status_code=400, detail="Phase 1 supports up to 3 candidates")
 
     try:
-        image = base64_to_image(request.image_base64)
+        image = downscale_image(
+            base64_to_image(request.image_base64),
+            max_side=DEFAULT_PREVIEW_MAX_SIDE,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -123,7 +138,7 @@ def compare_pipelines(request: CompareRequest) -> CompareResponse:
         candidate_results.append(
             CandidateResultSchema(
                 name=candidate.name,
-                output_base64=image_to_base64_png(result.output_image),
+                output_base64=image_to_response_base64(result.output_image),
                 total_elapsed_ms=result.total_elapsed_ms,
                 steps=_serialize_steps(result),
                 evaluation=EvaluationSchema(**evaluation.to_dict()),
@@ -131,6 +146,6 @@ def compare_pipelines(request: CompareRequest) -> CompareResponse:
         )
 
     return CompareResponse(
-        original_base64=image_to_base64_png(image),
+        original_base64=image_to_response_base64(image),
         candidates=candidate_results,
     )
