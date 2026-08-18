@@ -10,7 +10,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from app.core.evaluation import EvaluationEngine
+from app.core.evaluation import EvaluationContext, EvaluationEngine
 from app.core.evaluation.supervised import (
     BBox,
     detection_metrics,
@@ -42,6 +42,7 @@ class CandidateRecord:
     metrics: dict[str, float]
     objective_scores: dict[str, float]
     weighted_score: float
+    evaluation_result: dict[str, Any] = field(default_factory=dict)
     is_pareto_optimal: bool = False
     notes: list[str] = field(default_factory=list)
     error: str | None = None
@@ -205,6 +206,7 @@ class OptimizationEngine:
                                 metrics={},
                                 objective_scores={obj.id: 0.0 for obj in goal.objectives},
                                 weighted_score=-1.0,
+                                evaluation_result={},
                                 notes=[],
                                 error=str(exc),
                                 searched_at_preview=used_preview,
@@ -283,6 +285,7 @@ class OptimizationEngine:
                             metrics={},
                             objective_scores={obj.id: 0.0 for obj in goal.objectives},
                             weighted_score=-1.0,
+                            evaluation_result={},
                             notes=[],
                             error=str(exc),
                             searched_at_preview=used_preview,
@@ -423,11 +426,17 @@ class OptimizationEngine:
         supervised_blend: float,
     ) -> CandidateRecord:
         result = self.pipeline_engine.execute(image, steps, keep_intermediates=False)
-        evaluation = self.evaluation_engine.evaluate(
-            image,
-            result.output_image,
-            processing_time_ms=result.total_elapsed_ms,
-            metrics=metric_names,
+        evaluation = self.evaluation_engine.evaluate_context(
+            EvaluationContext(
+                source_image=image,
+                processed_image=result.output_image,
+                clean_reference=None,
+                mask_ground_truth=ground_truth_mask,
+                bbox_ground_truth=ground_truth_boxes or None,
+                goal_id=goal.id,
+                processing_time_ms=result.total_elapsed_ms,
+            ),
+            metrics=[*metric_names, "processing_time_ms"],
         )
         notes = list(evaluation.notes)
         metrics = dict(evaluation.metrics)
@@ -448,16 +457,17 @@ class OptimizationEngine:
         elif ground_truth_boxes:
             pred_boxes = extract_boxes_from_mask(result.output_image)
             dm = detection_metrics(pred_boxes, ground_truth_boxes)
+            dm["ap50"] = dm.pop("map")
             metrics.update(
                 {
                     f"gt_{k}": v
                     for k, v in dm.items()
-                    if k in {"precision", "recall", "f1", "map", "mean_iou"}
+                    if k in {"precision", "recall", "f1", "ap50", "mean_iou"}
                 }
             )
             metrics.update(dm)
             supervised_score = dm["f1"]
-            notes.append("Supervised bbox metrics enabled (precision/recall/f1/mAP).")
+            notes.append("Supervised bbox metrics enabled (precision/recall/f1/AP@0.5).")
 
         scores = objective_scores(metrics, goal)
         base = weighted_score(scores, weights)
@@ -485,6 +495,7 @@ class OptimizationEngine:
             metrics=metrics,
             objective_scores=scores,
             weighted_score=float(score),
+            evaluation_result=evaluation.to_dict(),
             notes=notes,
         )
 

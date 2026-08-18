@@ -1,0 +1,20 @@
+---
+description: 評価・最適化コードで守る学術的妥当性と指標実装ルール
+globs: "{backend/app/core/evaluation/**/*.py,backend/app/core/optimization/**/*.py,backend/app/core/algorithms/**/*.py,backend/tests/test_evaluation*.py,backend/tests/test_optimization*.py}"
+alwaysApply: false
+---
+
+# Evaluation Validity
+
+- 評価入力を `source_image`、`clean_reference`、`mask_gt`、`bbox_gt` に型で分離する。
+- metric は `full_reference`、`no_reference`、`supervised`、`diagnostic`、`performance` の種別を持つ。
+- metric metadata に id、label、direction、range/unit、valid goals、required reference、citation/notes を持たせる。
+- clean reference 不在時の PSNR / SSIM / MSE は `unavailable` とし、0点への暗黙変換や source image 代用をしない。
+- edge density、region count、detection density、text region density は診断値であり accuracy objective にしない。
+- mask/edge 評価は foreground polarity、threshold、resize policy、boundary tolerance を記録する。
+- detection は `AP@IoU=t` と COCO-style `mAP@[.50:.95]` を区別し、per-class と macro/micro 集計を持つ。
+- weighted score の raw metric、normalized metric、weight、normalization version をすべて保存する。
+- Pareto 判定は metric direction と unavailable metric を明示的に処理する。
+- optimization の seed と search space version を保存し、同じ条件で再実行可能にする。
+- performance は warm-up 後に複数回測定し、median / p95 と decode / process / encode を分離する。
+

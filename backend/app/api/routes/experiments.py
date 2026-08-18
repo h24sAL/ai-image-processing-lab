@@ -105,6 +105,9 @@ def create_experiment(request: ExperimentCreateRequest) -> ExperimentSummarySche
             "best_weighted_score": best_score,
             "notes": request.notes,
             "tags": request.tags,
+            "goal_schema_version": 2,
+            "metric_schema_version": 2,
+            "experiment_schema_version": 2,
         }
     )
     return ExperimentSummarySchema(**store._summary(saved))

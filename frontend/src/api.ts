@@ -2,6 +2,8 @@ import type {
   AIAnalysis,
   Algorithm,
   CompareResponse,
+  DatasetDetail,
+  DatasetSummary,
   ExperimentDetail,
   ExperimentDiff,
   ExperimentSummary,
@@ -13,6 +15,13 @@ import type {
   ParseGoalResponse,
   PipelineRunResponse,
   PipelineStep,
+  RunDetail,
+  RunSummary,
+  SplitPolicy,
+  SplitPreview,
+  StudyComparison,
+  StudyDetail,
+  StudySummary,
 } from "./types";
 
 /**
@@ -24,10 +33,35 @@ const API_BASE = (
   (import.meta.env.DEV ? "http://127.0.0.1:8000/api" : "/api")
 ).replace(/\/$/, "");
 
+const ACCESS_PASSWORD_KEY = "ailab_access_password";
+
 /** Default ceiling so a dead/orphaned API cannot leave the UI busy forever. */
 const DEFAULT_FETCH_TIMEOUT_MS = 180_000;
 /** Upload should fail fast if the Vite proxy cannot reach a healthy API. */
 const UPLOAD_FETCH_TIMEOUT_MS = 60_000;
+
+export function getAccessPassword(): string | null {
+  try {
+    const value = localStorage.getItem(ACCESS_PASSWORD_KEY);
+    return value && value.trim() ? value.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setAccessPassword(password: string): void {
+  localStorage.setItem(ACCESS_PASSWORD_KEY, password.trim());
+}
+
+export function clearAccessPassword(): void {
+  localStorage.removeItem(ACCESS_PASSWORD_KEY);
+}
+
+function authHeaders(): Record<string, string> {
+  const password = getAccessPassword();
+  if (!password) return {};
+  return { "X-AILab-Password": password };
+}
 
 async function parseError(response: Response): Promise<never> {
   let detail = response.statusText;
@@ -49,9 +83,15 @@ async function apiFetch(
     typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
       ? AbortSignal.timeout(timeoutMs)
       : undefined;
+  const headers = new Headers(init.headers);
+  const auth = authHeaders();
+  for (const [key, value] of Object.entries(auth)) {
+    if (!headers.has(key)) headers.set(key, value);
+  }
   try {
     return await fetch(input, {
       ...init,
+      headers,
       signal: init.signal ?? timeoutSignal,
     });
   } catch (err) {
@@ -75,14 +115,29 @@ async function apiFetch(
   }
 }
 
+export async function fetchHealth(): Promise<{
+  status: string;
+  version?: string;
+  phase?: number;
+  auth_required: boolean;
+}> {
+  const res = await apiFetch(`${API_BASE}/health`, {}, 15_000);
+  if (!res.ok) await parseError(res);
+  const body = await res.json();
+  return {
+    ...body,
+    auth_required: Boolean(body.auth_required),
+  };
+}
+
 export async function fetchAlgorithms(): Promise<Algorithm[]> {
-  const res = await fetch(`${API_BASE}/algorithms`);
+  const res = await apiFetch(`${API_BASE}/algorithms`);
   if (!res.ok) await parseError(res);
   return res.json();
 }
 
 export async function fetchGoals(): Promise<GoalDefinition[]> {
-  const res = await fetch(`${API_BASE}/goals`);
+  const res = await apiFetch(`${API_BASE}/goals`);
   if (!res.ok) await parseError(res);
   return res.json();
 }
@@ -127,7 +182,7 @@ export async function comparePipelines(
   candidates: { name: string; steps: PipelineStep[] }[],
   keepIntermediates = false,
 ): Promise<CompareResponse> {
-  const res = await fetch(`${API_BASE}/pipeline/compare`, {
+  const res = await apiFetch(`${API_BASE}/pipeline/compare`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -161,7 +216,7 @@ export type OptimizePayload = {
 };
 
 export async function runOptimization(payload: OptimizePayload): Promise<OptimizeResponse> {
-  const res = await fetch(`${API_BASE}/optimize/run`, {
+  const res = await apiFetch(`${API_BASE}/optimize/run`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -174,7 +229,7 @@ export async function runOptimizationStream(
   payload: OptimizePayload,
   onProgress: (event: OptimizeProgressEvent) => void,
 ): Promise<OptimizeResponse> {
-  const res = await fetch(`${API_BASE}/optimize/run/stream`, {
+  const res = await apiFetch(`${API_BASE}/optimize/run/stream`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify(payload),
@@ -218,7 +273,7 @@ export async function runOptimizationStream(
 }
 
 export async function analyzeImage(imageBase64: string): Promise<AIAnalysis & { mode: string }> {
-  const res = await fetch(`${API_BASE}/ai/analyze`, {
+  const res = await apiFetch(`${API_BASE}/ai/analyze`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ image_base64: imageBase64 }),
@@ -231,7 +286,7 @@ export async function parseGoalText(
   text: string,
   imageBase64?: string | null,
 ): Promise<ParseGoalResponse> {
-  const res = await fetch(`${API_BASE}/ai/parse-goal`, {
+  const res = await apiFetch(`${API_BASE}/ai/parse-goal`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -253,13 +308,13 @@ export async function listExperiments(params?: {
   if (params?.goal_id) qs.set("goal_id", params.goal_id);
   if (params?.q) qs.set("q", params.q);
   const suffix = qs.toString() ? `?${qs}` : "";
-  const res = await fetch(`${API_BASE}/experiments${suffix}`);
+  const res = await apiFetch(`${API_BASE}/experiments${suffix}`);
   if (!res.ok) await parseError(res);
   return res.json();
 }
 
 export async function fetchHistoryDashboard(): Promise<HistoryDashboard> {
-  const res = await fetch(`${API_BASE}/experiments/dashboard`);
+  const res = await apiFetch(`${API_BASE}/experiments/dashboard`);
   if (!res.ok) await parseError(res);
   return res.json();
 }
@@ -268,7 +323,7 @@ export async function patchExperiment(
   id: string,
   patch: { name?: string; notes?: string; tags?: string[] },
 ): Promise<ExperimentSummary> {
-  const res = await fetch(`${API_BASE}/experiments/${id}`, {
+  const res = await apiFetch(`${API_BASE}/experiments/${id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
@@ -278,17 +333,21 @@ export async function patchExperiment(
 }
 
 export function experimentReportUrl(id: string): string {
-  return `${API_BASE}/experiments/${id}/report`;
+  const base = `${API_BASE}/experiments/${id}/report`;
+  const password = getAccessPassword();
+  if (!password) return base;
+  const qs = new URLSearchParams({ ailab_password: password });
+  return `${base}?${qs}`;
 }
 
 export async function getExperiment(id: string): Promise<ExperimentDetail> {
-  const res = await fetch(`${API_BASE}/experiments/${id}`);
+  const res = await apiFetch(`${API_BASE}/experiments/${id}`);
   if (!res.ok) await parseError(res);
   return res.json();
 }
 
 export async function deleteExperiment(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/experiments/${id}`, { method: "DELETE" });
+  const res = await apiFetch(`${API_BASE}/experiments/${id}`, { method: "DELETE" });
   if (!res.ok) await parseError(res);
 }
 
@@ -312,7 +371,7 @@ export async function fetchVisionCapabilities(): Promise<{
   restoration_algorithms: string[];
   note: string;
 }> {
-  const res = await fetch(`${API_BASE}/vision/capabilities`);
+  const res = await apiFetch(`${API_BASE}/vision/capabilities`);
   if (!res.ok) await parseError(res);
   return res.json();
 }
@@ -323,7 +382,7 @@ export async function runOcr(payload: {
   preprocess_steps?: PipelineStep[];
   ground_truth?: string;
 }): Promise<Record<string, unknown>> {
-  const res = await fetch(`${API_BASE}/vision/ocr`, {
+  const res = await apiFetch(`${API_BASE}/vision/ocr`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -338,7 +397,7 @@ export async function runDetection(payload: {
   min_area?: number;
   preprocess_steps?: PipelineStep[];
 }): Promise<Record<string, unknown>> {
-  const res = await fetch(`${API_BASE}/vision/detect`, {
+  const res = await apiFetch(`${API_BASE}/vision/detect`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -352,7 +411,7 @@ export async function fetchPluginStatus(): Promise<{
   plugin_algorithms: Algorithm[];
   count: number;
 }> {
-  const res = await fetch(`${API_BASE}/plugins/status`);
+  const res = await apiFetch(`${API_BASE}/plugins/status`);
   if (!res.ok) await parseError(res);
   return res.json();
 }
@@ -363,7 +422,7 @@ export async function reloadPlugins(): Promise<{
   failed: { file: string; error: string }[];
   registered_algorithm_ids: string[];
 }> {
-  const res = await fetch(`${API_BASE}/plugins/reload`, { method: "POST" });
+  const res = await apiFetch(`${API_BASE}/plugins/reload`, { method: "POST" });
   if (!res.ok) await parseError(res);
   return res.json();
 }
@@ -376,7 +435,7 @@ export async function uploadPluginZip(file: File): Promise<{
 }> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(`${API_BASE}/plugins/upload`, {
+  const res = await apiFetch(`${API_BASE}/plugins/upload`, {
     method: "POST",
     body: form,
   });
@@ -385,13 +444,13 @@ export async function uploadPluginZip(file: File): Promise<{
 }
 
 export async function bootstrapModels(): Promise<Record<string, unknown>> {
-  const res = await fetch(`${API_BASE}/models/bootstrap`, { method: "POST" });
+  const res = await apiFetch(`${API_BASE}/models/bootstrap`, { method: "POST" });
   if (!res.ok) await parseError(res);
   return res.json();
 }
 
 export async function fetchModelStatus(): Promise<Record<string, unknown>> {
-  const res = await fetch(`${API_BASE}/models/status`);
+  const res = await apiFetch(`${API_BASE}/models/status`);
   if (!res.ok) await parseError(res);
   return res.json();
 }
@@ -400,13 +459,13 @@ export async function diffExperiments(
   leftId: string,
   rightId: string,
 ): Promise<ExperimentDiff> {
-  const res = await fetch(`${API_BASE}/experiments/${leftId}/diff/${rightId}`);
+  const res = await apiFetch(`${API_BASE}/experiments/${leftId}/diff/${rightId}`);
   if (!res.ok) await parseError(res);
   return res.json();
 }
 
 export async function exportExperiment(id: string): Promise<Blob> {
-  const res = await fetch(`${API_BASE}/experiments/${id}/export`);
+  const res = await apiFetch(`${API_BASE}/experiments/${id}/export`);
   if (!res.ok) await parseError(res);
   return res.blob();
 }
@@ -414,12 +473,144 @@ export async function exportExperiment(id: string): Promise<Blob> {
 export async function importExperiment(file: File): Promise<{ id: string }> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(`${API_BASE}/experiments/import`, {
+  const res = await apiFetch(`${API_BASE}/experiments/import`, {
     method: "POST",
     body: form,
   });
   if (!res.ok) await parseError(res);
   return res.json();
+}
+
+export async function listDatasets(): Promise<DatasetSummary[]> {
+  const res = await apiFetch(`${API_BASE}/datasets`);
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function createDataset(payload: {
+  name: string;
+  description?: string;
+  annotation_version?: string;
+  items: {
+    id?: string;
+    image_base64: string;
+    ground_truth_mask_base64?: string | null;
+    group_id?: string | null;
+    metadata?: Record<string, unknown>;
+  }[];
+}): Promise<DatasetDetail> {
+  const res = await apiFetch(`${API_BASE}/datasets`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function fetchDataset(id: string): Promise<DatasetDetail> {
+  const res = await apiFetch(`${API_BASE}/datasets/${id}`);
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function previewDatasetSplit(
+  datasetId: string,
+  policy: SplitPolicy,
+): Promise<SplitPreview> {
+  const res = await apiFetch(`${API_BASE}/datasets/${datasetId}/split-preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(policy),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function listStudies(): Promise<StudySummary[]> {
+  const res = await apiFetch(`${API_BASE}/studies`);
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function createStudy(payload: {
+  name: string;
+  dataset_id: string;
+  goal_id: string;
+  strategy: string;
+  metrics?: string[];
+  weights?: Record<string, number>;
+  seeds?: number[];
+  split_policy?: SplitPolicy;
+  max_candidates?: number;
+  max_trials_per_template?: number;
+  preview_max_side?: number | null;
+  full_res_refine?: boolean;
+  notes?: string;
+  tags?: string[];
+}): Promise<StudyDetail> {
+  const res = await apiFetch(`${API_BASE}/studies`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function fetchStudy(id: string): Promise<StudyDetail> {
+  const res = await apiFetch(`${API_BASE}/studies/${id}`);
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function runStudy(id: string): Promise<RunDetail[]> {
+  const res = await apiFetch(`${API_BASE}/studies/${id}/run`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function listRuns(studyId?: string): Promise<RunSummary[]> {
+  const suffix = studyId ? `?study_id=${encodeURIComponent(studyId)}` : "";
+  const res = await apiFetch(`${API_BASE}/runs${suffix}`);
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function fetchRun(id: string): Promise<RunDetail> {
+  const res = await apiFetch(`${API_BASE}/runs/${id}`);
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function compareStudyRuns(payload: {
+  left_run_id: string;
+  right_run_id: string;
+  metrics: string[];
+  split: string;
+  test: string;
+}): Promise<{ comparisons: StudyComparison[] }> {
+  const res = await apiFetch(`${API_BASE}/study-stats/compare`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function exportRunResults(id: string, format: "json" | "csv" | "parquet"): Promise<Blob> {
+  const res = await apiFetch(`${API_BASE}/study-exports/runs/${id}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ format }),
+  });
+  if (!res.ok) await parseError(res);
+  return res.blob();
 }
 
 export async function fileToBase64(file: File): Promise<string> {

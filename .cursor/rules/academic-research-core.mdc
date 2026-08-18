@@ -1,0 +1,21 @@
+---
+description: AI Image Processing Lab を学術研究用途として開発するための最上位原則
+alwaysApply: true
+---
+
+# Academic Research Core
+
+- 実装前に `CURSOR_ACADEMIC_IMPLEMENTATION.md` の該当 Stage を確認する。
+- 開発順は Measurement validity → Reproducibility → Method coverage → Models / Publication とする。
+- 「AIが推奨した」ことを最適性の根拠にしない。必ず処理結果・評価値・比較を根拠にする。
+- proxy metric を accuracy と呼ばない。指標名・数式・単位・方向・前提条件を明示する。
+- PSNR / SSIM / MSE は clean reference がある場合のみ改善性能として使う。劣化入力との一致度を改善度と解釈しない。
+- 単一画像で探索・選択・最終評価を完結させない。最終結論は held-out test data で報告する。
+- raw metrics を必ず保存する。正規化スコアや重み付き合成値だけを保存しない。
+- 同名の標準指標と異なる実装をしない。近似の場合は `proxy`、単一閾値なら `AP@0.5` のように明記する。
+- 再現に必要な入力hash、GT version、seed、pipeline、parameters、Git commit、依存version、実行環境を保存する。
+- 新機能には unit test、synthetic correctness test、既存機能の regression test を追加する。
+- 重大な評価定義の変更は version を上げ、既存 Experiment の意味を黙って変更しない。
+- 医療・検査用途は研究支援であり、診断・安全保証を行う製品として表現しない。
+- public mode では任意 Python plugin 実行を既定で無効化する。
+

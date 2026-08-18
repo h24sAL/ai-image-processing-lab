@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from app.core.evaluation import EvaluationEngine
+from app.core.evaluation import EvaluationContext, EvaluationEngine
 from app.core.image_io import (
     DEFAULT_PREVIEW_MAX_SIDE,
     base64_to_image,
@@ -77,12 +77,15 @@ def run_pipeline(request: PipelineRunRequest) -> PipelineRunResponse:
     evaluation = None
     if request.evaluate:
         eval_engine = EvaluationEngine()
-        evaluation = EvaluationSchema(
-            **eval_engine.evaluate(
-                image,
-                result.output_image,
+        eval_result = eval_engine.evaluate_context(
+            EvaluationContext(
+                source_image=image,
+                processed_image=result.output_image,
                 processing_time_ms=result.total_elapsed_ms,
-            ).to_dict()
+            )
+        )
+        evaluation = EvaluationSchema(
+            **eval_result.to_dict()
         )
 
     intermediates = []
@@ -130,10 +133,12 @@ def compare_pipelines(request: CompareRequest) -> CompareResponse:
                 detail=f"Candidate '{candidate.name}' failed: {exc}",
             ) from exc
 
-        evaluation = eval_engine.evaluate(
-            image,
-            result.output_image,
-            processing_time_ms=result.total_elapsed_ms,
+        evaluation = eval_engine.evaluate_context(
+            EvaluationContext(
+                source_image=image,
+                processed_image=result.output_image,
+                processing_time_ms=result.total_elapsed_ms,
+            )
         )
         candidate_results.append(
             CandidateResultSchema(

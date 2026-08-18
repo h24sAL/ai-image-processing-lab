@@ -91,7 +91,8 @@ def test_run_pipeline() -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["output_base64"]
-    assert body["evaluation"]["metrics"]["ssim"] <= 1.0
+    assert body["evaluation"]["metric_details"]["ssim"]["status"] == "unavailable"
+    assert body["evaluation"]["schema_version"] == 2
     assert len(body["steps"]) == 2
 
 
@@ -125,3 +126,6 @@ def test_compare_pipelines() -> None:
     body = response.json()
     assert body["original_base64"]
     assert len(body["candidates"]) == 2
+    assert (
+        body["candidates"][0]["evaluation"]["metric_details"]["ssim"]["status"] == "unavailable"
+    )

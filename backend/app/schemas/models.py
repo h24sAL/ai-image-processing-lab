@@ -71,8 +71,11 @@ class StepResultSchema(BaseModel):
 
 
 class EvaluationSchema(BaseModel):
-    metrics: dict[str, float]
+    metrics: dict[str, float] = Field(default_factory=dict)
+    metric_details: dict[str, dict[str, Any]] = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
+    schema_version: int = 1
+    context_metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class PipelineRunResponse(BaseModel):
@@ -285,3 +288,218 @@ class GroundTruthEvaluateRequest(BaseModel):
     ground_truth_mask_base64: str | None = None
     ground_truth_boxes: list[BBoxSchema] = Field(default_factory=list)
     iou_threshold: float = Field(default=0.5, ge=0.05, le=0.95)
+
+
+class DatasetItemSchema(BaseModel):
+    id: str | None = None
+    image_base64: str
+    ground_truth_mask_base64: str | None = None
+    ground_truth_boxes: list[BBoxSchema] = Field(default_factory=list)
+    group_id: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class DatasetCreateRequest(BaseModel):
+    name: str
+    description: str = ""
+    items: list[DatasetItemSchema]
+    tags: list[str] = Field(default_factory=list)
+    annotation_version: str = "1"
+
+
+class DatasetItemSummarySchema(BaseModel):
+    id: str
+    image_hash: str
+    ground_truth_mask_hash: str | None = None
+    ground_truth_boxes: list[BBoxSchema] = Field(default_factory=list)
+    group_id: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class DatasetSummarySchema(BaseModel):
+    id: str
+    name: str
+    description: str = ""
+    created_at: str | None = None
+    version: str
+    dataset_hash: str
+    image_count: int
+    annotation_version: str = "1"
+    tags: list[str] = Field(default_factory=list)
+    group_count: int = 0
+
+
+class DatasetDetailSchema(DatasetSummarySchema):
+    items: list[DatasetItemSummarySchema] = Field(default_factory=list)
+
+
+class SplitPolicySchema(BaseModel):
+    search_ratio: float = Field(default=0.6, ge=0.0, le=1.0)
+    validation_ratio: float = Field(default=0.2, ge=0.0, le=1.0)
+    test_ratio: float = Field(default=0.2, ge=0.0, le=1.0)
+    seed: int = 42
+    group_by: str = "group_id"
+
+
+class SplitPreviewSchema(BaseModel):
+    dataset_id: str
+    policy: SplitPolicySchema
+    assignments: dict[str, str] = Field(default_factory=dict)
+    counts: dict[str, int] = Field(default_factory=dict)
+    group_leakage: bool = False
+
+
+class StudyCreateRequest(BaseModel):
+    name: str
+    dataset_id: str
+    goal_id: str
+    strategy: str = "random"
+    metrics: list[str] = Field(default_factory=list)
+    weights: dict[str, float] = Field(default_factory=dict)
+    seeds: list[int] = Field(default_factory=lambda: [42])
+    split_policy: SplitPolicySchema = Field(default_factory=SplitPolicySchema)
+    max_candidates: int = Field(default=6, ge=1, le=40)
+    max_trials_per_template: int = Field(default=3, ge=1, le=40)
+    preview_max_side: int | None = Field(default=512, ge=64, le=4096)
+    full_res_refine: bool = True
+    notes: str = ""
+    tags: list[str] = Field(default_factory=list)
+
+
+class StudyPatchRequest(BaseModel):
+    name: str | None = None
+    notes: str | None = None
+    tags: list[str] | None = None
+
+
+class StudySummarySchema(BaseModel):
+    id: str
+    name: str
+    dataset_id: str
+    goal_id: str
+    strategy: str
+    created_at: str | None = None
+    status: str = "draft"
+    tags: list[str] = Field(default_factory=list)
+    notes: str = ""
+    run_count: int = 0
+
+
+class StudyDetailSchema(StudySummarySchema):
+    metrics: list[str] = Field(default_factory=list)
+    weights: dict[str, float] = Field(default_factory=dict)
+    seeds: list[int] = Field(default_factory=list)
+    split_policy: SplitPolicySchema = Field(default_factory=SplitPolicySchema)
+    max_candidates: int = 6
+    max_trials_per_template: int = 3
+    preview_max_side: int | None = 512
+    full_res_refine: bool = True
+
+
+class StudyRunRequestSchema(BaseModel):
+    rerun_from_manifest: str | None = None
+
+
+class DependencyVersionSchema(BaseModel):
+    python: str
+    opencv: str
+    numpy: str
+    scikit_image: str
+    scipy: str | None = None
+
+
+class EnvironmentSchema(BaseModel):
+    os: str
+    cpu_count: int
+    thread_count: int
+
+
+class RunManifestSchema(BaseModel):
+    git_commit: str | None = None
+    git_dirty: bool = False
+    dependency_lock_hash: str | None = None
+    dependencies: DependencyVersionSchema
+    environment: EnvironmentSchema
+    random_seed: int
+    dataset_id: str
+    dataset_hash: str
+    dataset_version: str
+    annotation_version: str
+    goal_id: str
+    goal_schema_version: int = 2
+    metric_schema_version: int = 2
+    split_policy: SplitPolicySchema
+    selected_pipeline: list[PipelineStepSchema] = Field(default_factory=list)
+    timing_ms: dict[str, float] = Field(default_factory=dict)
+
+
+class RunRecordSchema(BaseModel):
+    image_id: str
+    split: str
+    weighted_score: float | None = None
+    total_elapsed_ms: float | None = None
+    evaluation: EvaluationSchema = Field(default_factory=EvaluationSchema)
+    selected: bool = True
+
+
+class StudyAggregateMetricSchema(BaseModel):
+    mean: float | None = None
+    median: float | None = None
+    sd: float | None = None
+    iqr: float | None = None
+    ci95_low: float | None = None
+    ci95_high: float | None = None
+    failures: int = 0
+    mean_rank: float | None = None
+    mean_time_ms: float | None = None
+    count: int = 0
+
+
+class StudyAggregateSchema(BaseModel):
+    split: str
+    metrics: dict[str, StudyAggregateMetricSchema] = Field(default_factory=dict)
+
+
+class RunSummarySchema(BaseModel):
+    id: str
+    study_id: str
+    created_at: str | None = None
+    status: str = "completed"
+    seed: int
+    selected_pipeline_label: str = ""
+    record_count: int = 0
+
+
+class RunDetailSchema(RunSummarySchema):
+    manifest: RunManifestSchema
+    raw_records: list[RunRecordSchema] = Field(default_factory=list)
+    split_aggregates: list[StudyAggregateSchema] = Field(default_factory=list)
+    candidate_summary: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class PairedComparisonSchema(BaseModel):
+    metric: str
+    split: str
+    test: str
+    p_value: float | None = None
+    corrected_p_value: float | None = None
+    effect_size: float | None = None
+    ci95_low: float | None = None
+    ci95_high: float | None = None
+    n_pairs: int = 0
+
+
+class StudyComparisonRequest(BaseModel):
+    left_run_id: str
+    right_run_id: str
+    metrics: list[str] = Field(default_factory=list)
+    split: str = "test"
+    test: str = "wilcoxon"
+
+
+class StudyComparisonResponse(BaseModel):
+    comparisons: list[PairedComparisonSchema] = Field(default_factory=list)
+
+
+class ExportRequestSchema(BaseModel):
+    format: str = "json"

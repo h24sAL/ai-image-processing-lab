@@ -32,6 +32,10 @@ router = APIRouter(prefix="/optimize", tags=["optimize"])
 
 
 def _serialize_candidate(record) -> OptimizeCandidateSchema:
+    evaluation_payload = record.evaluation_result or {
+        "metrics": record.metrics,
+        "notes": record.notes,
+    }
     return OptimizeCandidateSchema(
         name=record.name,
         template=record.template,
@@ -46,7 +50,7 @@ def _serialize_candidate(record) -> OptimizeCandidateSchema:
         ],
         output_base64=image_to_base64_png(record.output_image),
         total_elapsed_ms=record.total_elapsed_ms,
-        evaluation=EvaluationSchema(metrics=record.metrics, notes=record.notes),
+        evaluation=EvaluationSchema(**evaluation_payload),
         objective_scores=record.objective_scores,
         weighted_score=record.weighted_score,
         is_pareto_optimal=record.is_pareto_optimal,
@@ -162,6 +166,9 @@ def _build_response(
                 "used_ground_truth": used_gt,
                 "budget_history": result.budget_history,
                 "search_backend": result.search_backend,
+                "goal_schema_version": 2,
+                "metric_schema_version": 2,
+                "experiment_schema_version": 2,
                 "tags": request.tags,
                 "notes": request.notes or "",
             }

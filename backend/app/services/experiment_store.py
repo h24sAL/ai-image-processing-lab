@@ -191,6 +191,7 @@ class ExperimentStore:
         if not path.exists():
             raise KeyError(f"Experiment not found: {experiment_id}")
         data = json.loads(path.read_text(encoding="utf-8"))
+        data = self._normalize_loaded_experiment(data)
         data["tags"] = self._normalize_tags(data.get("tags"))
         if data.get("notes") is None:
             data["notes"] = data.get("memo") or ""
@@ -312,6 +313,22 @@ class ExperimentStore:
                     item["output_base64"] = None
             hydrated.append(item)
         out["candidates"] = hydrated
+        return out
+
+    @staticmethod
+    def _normalize_loaded_experiment(data: dict[str, Any]) -> dict[str, Any]:
+        out = dict(data)
+        out.setdefault("experiment_schema_version", 1)
+        for candidate in out.get("candidates", []) or []:
+            evaluation = candidate.get("evaluation") or {}
+            evaluation.setdefault("schema_version", 1)
+            metrics = dict(evaluation.get("metrics") or {})
+            if "detection_density" in metrics and "diagnostic_detection_coverage" not in metrics:
+                metrics["diagnostic_detection_coverage"] = metrics["detection_density"]
+            if "map" in metrics and "ap50" not in metrics:
+                metrics["ap50"] = metrics["map"]
+            evaluation["metrics"] = metrics
+            candidate["evaluation"] = evaluation
         return out
 
     def _path(self, experiment_id: str) -> Path:

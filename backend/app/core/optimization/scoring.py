@@ -37,7 +37,6 @@ def objective_scores(metrics: dict[str, float], goal: GoalDefinition) -> dict[st
     scores: dict[str, float] = {}
     for spec in goal.objectives:
         if spec.metric not in metrics:
-            scores[spec.id] = 0.0
             continue
         scores[spec.id] = normalize_metric(float(metrics[spec.metric]), spec)
     return scores
@@ -47,20 +46,27 @@ def weighted_score(
     scores: dict[str, float],
     weights: dict[str, float],
 ) -> float:
-    total_w = sum(weights.values()) or 1.0
+    active = {key: float(weight) for key, weight in weights.items() if key in scores}
+    total_w = sum(active.values()) or 1.0
     acc = 0.0
-    for key, weight in weights.items():
-        acc += (weight / total_w) * float(scores.get(key, 0.0))
+    for key, weight in active.items():
+        acc += (weight / total_w) * float(scores[key])
     return float(acc)
 
 
 def normalize_weights(weights: dict[str, float], goal: GoalDefinition) -> dict[str, float]:
     """Keep only known objective ids and renormalize."""
+    aliases = goal.objective_aliases
     cleaned = {
         obj.id: float(weights[obj.id])
         for obj in goal.objectives
         if obj.id in weights and float(weights[obj.id]) >= 0
     }
+    for legacy_id, canonical_id in aliases.items():
+        if canonical_id in cleaned:
+            continue
+        if legacy_id in weights and float(weights[legacy_id]) >= 0:
+            cleaned[canonical_id] = float(weights[legacy_id])
     if not cleaned:
         cleaned = dict(goal.default_weights)
     total = sum(cleaned.values()) or 1.0
@@ -69,7 +75,7 @@ def normalize_weights(weights: dict[str, float], goal: GoalDefinition) -> dict[s
 
 def objective_vector(scores: dict[str, float], goal: GoalDefinition) -> list[float]:
     """Vector used for Pareto (already higher-is-better scores)."""
-    return [float(scores.get(obj.id, 0.0)) for obj in goal.objectives]
+    return [float(scores.get(obj.id, float("-inf"))) for obj in goal.objectives]
 
 
 def maximize_mask(goal: GoalDefinition) -> list[bool]:

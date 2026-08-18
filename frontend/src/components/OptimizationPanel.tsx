@@ -143,7 +143,12 @@ export function OptimizationPanel({
             </select>
           </label>
 
-          {goal && <p className="muted">{goal.description}</p>}
+          {goal && (
+            <p className="muted">
+              {goal.description}
+              {goal.profile ? ` / profile: ${goal.profile}` : ""}
+            </p>
+          )}
 
           <label className="field">
             Search Strategy
@@ -230,7 +235,7 @@ export function OptimizationPanel({
             <h3>Objective Weights</h3>
             {objectives.map((obj) => (
               <label key={obj.id} className="field">
-                {obj.label}
+                {obj.label} <span className="muted mono">({obj.metric})</span>
                 <input
                   type="range"
                   min={0}

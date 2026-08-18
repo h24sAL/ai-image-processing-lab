@@ -11,6 +11,7 @@ from app import __version__
 from app.api.routes import (
     ai,
     algorithms,
+    datasets,
     experiments,
     goals,
     ground_truth,
@@ -19,9 +20,15 @@ from app.api.routes import (
     optimize,
     pipeline,
     plugins,
+    runs,
+    studies,
+    study_exports,
+    study_stats,
     vision,
 )
+from app.core.access_auth import AccessPasswordMiddleware, auth_required
 from app.core.plugins import load_plugins
+from app.static_ui import mount_frontend
 
 
 @asynccontextmanager
@@ -40,6 +47,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Password gate (no-op unless AILAB_ACCESS_PASSWORD is set).
+app.add_middleware(AccessPasswordMiddleware)
+# CORS outermost so Vite-dev still gets headers on 401 from the password gate.
+# Same-origin production UI does not need CORS.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -54,6 +65,11 @@ app.include_router(pipeline.router, prefix="/api")
 app.include_router(goals.router, prefix="/api")
 app.include_router(optimize.router, prefix="/api")
 app.include_router(experiments.router, prefix="/api")
+app.include_router(datasets.router, prefix="/api")
+app.include_router(studies.router, prefix="/api")
+app.include_router(runs.router, prefix="/api")
+app.include_router(study_stats.router, prefix="/api")
+app.include_router(study_exports.router, prefix="/api")
 app.include_router(ai.router, prefix="/api")
 app.include_router(plugins.router, prefix="/api")
 app.include_router(vision.router, prefix="/api")
@@ -63,4 +79,14 @@ app.include_router(models.router, prefix="/api")
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "version": __version__, "phase": 4, "lab_features": "common"}
+    return {
+        "status": "ok",
+        "version": __version__,
+        "phase": 4,
+        "lab_features": "common",
+        "auth_required": auth_required(),
+    }
+
+
+# After API routers: serve frontend/dist (SPA) when present.
+mount_frontend(app)

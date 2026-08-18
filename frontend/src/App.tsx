@@ -2,23 +2,40 @@ import { useEffect, useMemo, useState } from "react";
 import {
   analyzeImage,
   bootstrapModels,
+  clearAccessPassword,
+  compareStudyRuns,
   comparePipelines,
+  createDataset,
+  createStudy,
   deleteExperiment,
   diffExperiments,
   exportExperiment,
+  exportRunResults,
   fetchAlgorithms,
+  fetchDataset,
   fetchGoals,
+  fetchHealth,
   fetchHistoryDashboard,
+  fetchRun,
+  fetchStudy,
   fileToBase64,
+  getAccessPassword,
   getExperiment,
   importExperiment,
+  listDatasets,
   listExperiments,
+  listRuns,
+  listStudies,
   parseGoalText,
   patchExperiment,
+  previewDatasetSplit,
   runOptimizationStream,
   runPipeline,
+  runStudy,
+  setAccessPassword,
   uploadImage,
 } from "./api";
+import { AccessGate } from "./components/AccessGate";
 import { AIInsightPanel } from "./components/AIInsightPanel";
 import { ComparisonView } from "./components/ComparisonView";
 import { ExperimentHistory } from "./components/ExperimentHistory";
@@ -29,6 +46,7 @@ import { MetricsPanel } from "./components/MetricsPanel";
 import { OnboardingGuide } from "./components/OnboardingGuide";
 import { OptimizationPanel } from "./components/OptimizationPanel";
 import { PipelineBuilder } from "./components/PipelineBuilder";
+import { StudyWorkspace } from "./components/StudyWorkspace";
 import { VisionPanel } from "./components/VisionPanel";
 import type {
   AIAnalysis,
@@ -36,6 +54,8 @@ import type {
   Algorithm,
   CandidateDraft,
   CompareResponse,
+  DatasetDetail,
+  DatasetSummary,
   ExperimentDetail,
   ExperimentDiff,
   ExperimentSummary,
@@ -47,10 +67,17 @@ import type {
   ParsedGoal,
   PipelineRunResponse,
   PipelineStep,
+  RunDetail,
+  RunSummary,
+  SplitPolicy,
+  SplitPreview,
+  StudyComparison,
+  StudyDetail,
+  StudySummary,
 } from "./types";
 import { createStep } from "./utils/pipeline";
 
-type Mode = "manual" | "optimize" | "experiments" | "vision";
+type Mode = "manual" | "optimize" | "experiments" | "vision" | "studies";
 
 export default function App() {
   const [algorithms, setAlgorithms] = useState<Algorithm[]>([]);
@@ -70,6 +97,10 @@ export default function App() {
   const [mode, setMode] = useState<Mode>("manual");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [unlocked, setUnlocked] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const [goalId, setGoalId] = useState("edge_detection");
   const [strategy, setStrategy] = useState<"grid" | "random" | "bayesian">("random");
@@ -85,6 +116,26 @@ export default function App() {
   const [experiments, setExperiments] = useState<ExperimentSummary[]>([]);
   const [selectedExperiment, setSelectedExperiment] = useState<ExperimentDetail | null>(null);
   const [experimentDiff, setExperimentDiff] = useState<ExperimentDiff | null>(null);
+  const [datasets, setDatasets] = useState<DatasetSummary[]>([]);
+  const [selectedDataset, setSelectedDataset] = useState<DatasetDetail | null>(null);
+  const [datasetDraftName, setDatasetDraftName] = useState("study-dataset");
+  const [datasetDraftDescription, setDatasetDraftDescription] = useState("");
+  const [studies, setStudies] = useState<StudySummary[]>([]);
+  const [selectedStudy, setSelectedStudy] = useState<StudyDetail | null>(null);
+  const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [selectedRun, setSelectedRun] = useState<RunDetail | null>(null);
+  const [latestStudyRuns, setLatestStudyRuns] = useState<RunDetail[]>([]);
+  const [studySplitPolicy, setStudySplitPolicy] = useState<SplitPolicy>({
+    search_ratio: 0.6,
+    validation_ratio: 0.2,
+    test_ratio: 0.2,
+    seed: 42,
+    group_by: "group_id",
+  });
+  const [splitPreview, setSplitPreview] = useState<SplitPreview | null>(null);
+  const [studyComparisons, setStudyComparisons] = useState<StudyComparison[]>([]);
+  const [comparisonLeftRunId, setComparisonLeftRunId] = useState("");
+  const [comparisonRightRunId, setComparisonRightRunId] = useState("");
   const [previewMaxSide, setPreviewMaxSide] = useState(512);
   const [fullResRefine, setFullResRefine] = useState(true);
   const [groundTruthMask, setGroundTruthMask] = useState<string | null>(null);
@@ -100,6 +151,49 @@ export default function App() {
   );
 
   useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const health = await fetchHealth();
+        if (cancelled) return;
+        if (!health.auth_required) {
+          setAuthRequired(false);
+          setUnlocked(true);
+          return;
+        }
+        setAuthRequired(true);
+        if (!getAccessPassword()) {
+          setUnlocked(false);
+          return;
+        }
+        try {
+          await fetchAlgorithms();
+          if (!cancelled) setUnlocked(true);
+        } catch (err) {
+          clearAccessPassword();
+          if (!cancelled) {
+            setUnlocked(false);
+            setAuthError(err instanceof Error ? err.message : String(err));
+          }
+        }
+      } catch (err) {
+        // Health unreachable: keep local UX (no unlock modal) and surface later API errors.
+        if (!cancelled) {
+          setAuthRequired(false);
+          setUnlocked(true);
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (!cancelled) setAuthChecking(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!unlocked) return;
     Promise.all([fetchAlgorithms(), fetchGoals()])
       .then(([algos, goalList]) => {
         setAlgorithms(algos);
@@ -111,7 +205,26 @@ export default function App() {
         }
       })
       .catch((err: Error) => setError(err.message));
-  }, []);
+  }, [unlocked]);
+
+  async function handleUnlock(password: string) {
+    setAccessPassword(password);
+    setAuthError(null);
+    try {
+      await fetchAlgorithms();
+      setUnlocked(true);
+    } catch (err) {
+      clearAccessPassword();
+      setUnlocked(false);
+      const message = err instanceof Error ? err.message : String(err);
+      setAuthError(message);
+      throw new Error(
+        /unauthorized|401/i.test(message)
+          ? "Wrong password (API returned 401)."
+          : message,
+      );
+    }
+  }
 
   const algoById = useMemo(
     () => Object.fromEntries(algorithms.map((a) => [a.id, a])),
@@ -390,6 +503,209 @@ export default function App() {
     setHistoryDashboard(data);
   }
 
+  async function refreshDatasets() {
+    const items = await listDatasets();
+    setDatasets(items);
+  }
+
+  async function refreshStudies() {
+    const items = await listStudies();
+    setStudies(items);
+  }
+
+  async function refreshRuns(studyId?: string) {
+    const items = await listRuns(studyId);
+    setRuns(items);
+  }
+
+  async function handleSelectDataset(id: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const detail = await fetchDataset(id);
+      setSelectedDataset(detail);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateDatasetFromCurrent() {
+    if (!imageBase64) {
+      setError("先に画像をアップロードしてください。");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const detail = await createDataset({
+        name: datasetDraftName.trim() || "study-dataset",
+        description: datasetDraftDescription,
+        annotation_version: "1",
+        items: [
+          {
+            id: crypto.randomUUID(),
+            image_base64: imageBase64,
+            ground_truth_mask_base64: groundTruthMask,
+            group_id: "current-session",
+          },
+        ],
+      });
+      setSelectedDataset(detail);
+      await refreshDatasets();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePreviewSplit() {
+    if (!selectedDataset) {
+      setError("先に Dataset を選択してください。");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const preview = await previewDatasetSplit(selectedDataset.id, studySplitPolicy);
+      setSplitPreview(preview);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateStudy() {
+    if (!selectedDataset) {
+      setError("先に Dataset を選択してください。");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const detail = await createStudy({
+        name: `${selectedDataset.name}-${goalId}`,
+        dataset_id: selectedDataset.id,
+        goal_id: goalId,
+        strategy,
+        weights,
+        metrics: goals.find((g) => g.id === goalId)?.metrics ?? [],
+        seeds: [studySplitPolicy.seed, studySplitPolicy.seed + 1],
+        split_policy: studySplitPolicy,
+        max_candidates: 4,
+        max_trials_per_template: maxTrials,
+        preview_max_side: previewMaxSide,
+        full_res_refine: fullResRefine,
+      });
+      setSelectedStudy(detail);
+      await refreshStudies();
+      await refreshRuns(detail.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSelectStudy(id: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const detail = await fetchStudy(id);
+      setSelectedStudy(detail);
+      await refreshRuns(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRunStudy() {
+    if (!selectedStudy) {
+      setError("先に Study を選択してください。");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const runList = await runStudy(selectedStudy.id);
+      setLatestStudyRuns(runList);
+      if (runList[0]) {
+        setSelectedRun(runList[0]);
+        setComparisonLeftRunId(runList[0].id);
+        setComparisonRightRunId(runList[1]?.id ?? "");
+      }
+      await refreshStudies();
+      await refreshRuns(selectedStudy.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSelectRun(id: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const detail = await fetchRun(id);
+      setSelectedRun(detail);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCompareStudyRuns() {
+    if (!comparisonLeftRunId || !comparisonRightRunId) {
+      setError("比較する Run を2つ選択してください。");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await compareStudyRuns({
+        left_run_id: comparisonLeftRunId,
+        right_run_id: comparisonRightRunId,
+        metrics: ["processing_time_ms"],
+        split: "test",
+        test: "wilcoxon",
+      });
+      setStudyComparisons(result.comparisons);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleExportRun(format: "json" | "csv" | "parquet") {
+    if (!selectedRun) {
+      setError("先に Run を選択してください。");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const blob = await exportRunResults(selectedRun.id, format);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `run-${selectedRun.id}.${format}`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleSelectExperiment(id: string) {
     setBusy(true);
     setError(null);
@@ -437,6 +753,10 @@ export default function App() {
       refreshExperiments().catch((err: Error) => setError(err.message));
       refreshDashboard().catch(() => undefined);
     }
+    if (mode === "studies") {
+      refreshDatasets().catch((err: Error) => setError(err.message));
+      refreshStudies().catch((err: Error) => setError(err.message));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, filterTag, filterQuery]);
 
@@ -453,6 +773,18 @@ export default function App() {
       : compareResult
         ? compareResult.candidates[0]?.total_elapsed_ms
         : runResult?.total_elapsed_ms;
+
+  if (authChecking) {
+    return (
+      <div className="app">
+        <p className="lede">Checking lab access…</p>
+      </div>
+    );
+  }
+
+  if (authRequired && !unlocked) {
+    return <AccessGate onUnlock={handleUnlock} error={authError} />;
+  }
 
   return (
     <div className="app">
@@ -493,6 +825,13 @@ export default function App() {
           >
             Experiments
           </button>
+          <button
+            type="button"
+            className={mode === "studies" ? "primary" : undefined}
+            onClick={() => setMode("studies")}
+          >
+            Studies
+          </button>
         </div>
       </header>
 
@@ -519,19 +858,21 @@ export default function App() {
         }}
       />
 
-      <div className="layout">
-        <ImageUpload
-          previewBase64={imageBase64}
-          info={imageInfo}
-          onUpload={handleUpload}
-          busy={busy}
-        />
-        <MetricsPanel
-          evaluation={evaluation ?? null}
-          elapsedMs={elapsedMs}
-          title={mode === "optimize" ? "Best Candidate Metrics" : "Evaluation"}
-        />
-      </div>
+      {mode !== "studies" && (
+        <div className="layout">
+          <ImageUpload
+            previewBase64={imageBase64}
+            info={imageInfo}
+            onUpload={handleUpload}
+            busy={busy}
+          />
+          <MetricsPanel
+            evaluation={evaluation ?? null}
+            elapsedMs={elapsedMs}
+            title={mode === "optimize" ? "Best Candidate Metrics" : "Evaluation"}
+          />
+        </div>
+      )}
 
       {mode === "manual" && (
         <>
@@ -693,6 +1034,49 @@ export default function App() {
             }}
           />
         </>
+      )}
+
+      {mode === "studies" && (
+        <StudyWorkspace
+          goals={goals}
+          datasets={datasets}
+          selectedDataset={selectedDataset}
+          datasetDraftName={datasetDraftName}
+          datasetDraftDescription={datasetDraftDescription}
+          studies={studies}
+          selectedStudy={selectedStudy}
+          runs={runs}
+          selectedRun={selectedRun}
+          latestRuns={latestStudyRuns}
+          splitPolicy={studySplitPolicy}
+          splitPreview={splitPreview}
+          goalId={goalId}
+          strategy={strategy}
+          maxTrials={maxTrials}
+          comparisonLeftId={comparisonLeftRunId}
+          comparisonRightId={comparisonRightRunId}
+          comparisons={studyComparisons}
+          busy={busy}
+          onDatasetDraftNameChange={setDatasetDraftName}
+          onDatasetDraftDescriptionChange={setDatasetDraftDescription}
+          onSelectDataset={handleSelectDataset}
+          onCreateDatasetFromCurrent={handleCreateDatasetFromCurrent}
+          onRefreshDatasets={() => refreshDatasets().catch((err: Error) => setError(err.message))}
+          onSplitPolicyChange={(patch) => setStudySplitPolicy((prev) => ({ ...prev, ...patch }))}
+          onPreviewSplit={handlePreviewSplit}
+          onGoalChange={handleGoalChange}
+          onStrategyChange={setStrategy}
+          onMaxTrialsChange={setMaxTrials}
+          onCreateStudy={handleCreateStudy}
+          onRefreshStudies={() => refreshStudies().catch((err: Error) => setError(err.message))}
+          onSelectStudy={handleSelectStudy}
+          onRunStudy={handleRunStudy}
+          onSelectRun={handleSelectRun}
+          onComparisonLeftChange={setComparisonLeftRunId}
+          onComparisonRightChange={setComparisonRightRunId}
+          onCompareRuns={handleCompareStudyRuns}
+          onExportRun={handleExportRun}
+        />
       )}
 
       {mode === "experiments" && (

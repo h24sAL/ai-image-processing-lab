@@ -42,7 +42,26 @@ export interface PipelineStep {
 
 export interface EvaluationResult {
   metrics: Record<string, number>;
+  metric_details?: Record<string, MetricDetail>;
   notes: string[];
+  schema_version?: number;
+  context_metadata?: Record<string, unknown>;
+}
+
+export interface MetricDetail {
+  id: string;
+  label: string;
+  kind: "full_reference" | "no_reference" | "supervised" | "diagnostic" | "performance";
+  direction: "maximize" | "minimize" | "target";
+  value: number | null;
+  status: "ok" | "unavailable" | "error";
+  unit?: string;
+  nominal_range?: [number | null, number | null] | number[] | null;
+  required_references?: string[];
+  valid_goals?: string[];
+  implementation_version?: number;
+  note?: string;
+  legacy_aliases?: string[];
 }
 
 export interface StepResult {
@@ -97,6 +116,9 @@ export interface GoalDefinition {
   objectives: GoalObjective[];
   default_weights: Record<string, number>;
   pipeline_templates: string[][];
+  schema_version?: number;
+  profile?: string;
+  objective_aliases?: Record<string, string>;
 }
 
 export interface OptimizeCandidate {
@@ -273,4 +295,150 @@ export interface ExperimentDetail extends ExperimentSummary {
   weights?: Record<string, number>;
   candidates: OptimizeCandidate[];
   budget_history?: BudgetPoint[];
+}
+
+export interface DatasetItemSummary {
+  id: string;
+  image_hash: string;
+  ground_truth_mask_hash?: string | null;
+  ground_truth_boxes: { x: number; y: number; w: number; h: number; label?: string; confidence?: number }[];
+  group_id?: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface DatasetSummary {
+  id: string;
+  name: string;
+  description: string;
+  created_at?: string | null;
+  version: string;
+  dataset_hash: string;
+  image_count: number;
+  annotation_version: string;
+  tags: string[];
+  group_count: number;
+}
+
+export interface DatasetDetail extends DatasetSummary {
+  items: DatasetItemSummary[];
+}
+
+export interface SplitPolicy {
+  search_ratio: number;
+  validation_ratio: number;
+  test_ratio: number;
+  seed: number;
+  group_by?: string;
+}
+
+export interface SplitPreview {
+  dataset_id: string;
+  policy: SplitPolicy;
+  assignments: Record<string, string>;
+  counts: Record<string, number>;
+  group_leakage: boolean;
+}
+
+export interface StudySummary {
+  id: string;
+  name: string;
+  dataset_id: string;
+  goal_id: string;
+  strategy: string;
+  created_at?: string | null;
+  status: string;
+  tags: string[];
+  notes: string;
+  run_count: number;
+}
+
+export interface StudyDetail extends StudySummary {
+  metrics: string[];
+  weights: Record<string, number>;
+  seeds: number[];
+  split_policy: SplitPolicy;
+  max_candidates: number;
+  max_trials_per_template: number;
+  preview_max_side?: number | null;
+  full_res_refine: boolean;
+}
+
+export interface RunManifest {
+  git_commit?: string | null;
+  git_dirty: boolean;
+  dependency_lock_hash?: string | null;
+  dependencies: Record<string, string | null>;
+  environment: { os: string; cpu_count: number; thread_count: number };
+  random_seed: number;
+  dataset_id: string;
+  dataset_hash: string;
+  dataset_version: string;
+  annotation_version: string;
+  goal_id: string;
+  goal_schema_version: number;
+  metric_schema_version: number;
+  split_policy: SplitPolicy;
+  selected_pipeline: PipelineStep[];
+  timing_ms: Record<string, number>;
+}
+
+export interface RunRecord {
+  image_id: string;
+  split: string;
+  weighted_score?: number | null;
+  total_elapsed_ms?: number | null;
+  evaluation: EvaluationResult;
+  selected: boolean;
+}
+
+export interface StudyAggregateMetric {
+  mean?: number | null;
+  median?: number | null;
+  sd?: number | null;
+  iqr?: number | null;
+  ci95_low?: number | null;
+  ci95_high?: number | null;
+  failures: number;
+  mean_rank?: number | null;
+  mean_time_ms?: number | null;
+  count: number;
+}
+
+export interface StudyAggregate {
+  split: string;
+  metrics: Record<string, StudyAggregateMetric>;
+}
+
+export interface RunSummary {
+  id: string;
+  study_id: string;
+  created_at?: string | null;
+  status: string;
+  seed: number;
+  selected_pipeline_label: string;
+  record_count: number;
+}
+
+export interface RunDetail extends RunSummary {
+  manifest: RunManifest;
+  raw_records: RunRecord[];
+  split_aggregates: StudyAggregate[];
+  candidate_summary: {
+    signature: string;
+    mean_score: number;
+    support: number;
+    pipeline_label: string;
+  }[];
+}
+
+export interface StudyComparison {
+  metric: string;
+  split: string;
+  test: string;
+  p_value?: number | null;
+  corrected_p_value?: number | null;
+  effect_size?: number | null;
+  ci95_low?: number | null;
+  ci95_high?: number | null;
+  n_pairs: number;
 }

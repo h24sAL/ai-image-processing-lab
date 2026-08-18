@@ -34,6 +34,9 @@ class GoalDefinition:
     pipeline_templates: tuple[tuple[str, ...], ...]
     # Discrete search grids keyed by algorithm_id -> param -> values
     search_grids: dict[str, dict[str, list[Any]]] = field(default_factory=dict)
+    schema_version: int = 2
+    profile: str = "heuristic"
+    objective_aliases: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -53,6 +56,9 @@ class GoalDefinition:
             ],
             "default_weights": dict(self.default_weights),
             "pipeline_templates": [list(t) for t in self.pipeline_templates],
+            "schema_version": self.schema_version,
+            "profile": self.profile,
+            "objective_aliases": dict(self.objective_aliases),
         }
 
 
@@ -93,6 +99,10 @@ COMMON_SEARCH_GRIDS: dict[str, dict[str, list[Any]]] = {
         "method": ["adaptive", "otsu"],
         "block_size": [15, 21],
         "c": [5, 8, 12],
+        "invert": [False],
+    },
+    "threshold": {
+        "threshold": [64, 96, 127, 160, 192],
         "invert": [False],
     },
     "kmeans_segmentation": {
@@ -211,6 +221,7 @@ _register(
             "image_quality": 0.20,
             "processing_speed": 0.10,
         },
+        profile="reference_aware",
         pipeline_templates=(
             ("median",),
             ("gaussian",),
@@ -241,6 +252,7 @@ _register(
             "image_quality": 0.20,
             "noise_control": 0.15,
         },
+        profile="reference_aware",
         pipeline_templates=(
             ("clahe",),
             ("histogram_equalization",),
@@ -272,6 +284,7 @@ _register(
             "contrast": 0.20,
             "noise_control": 0.20,
         },
+        profile="reference_aware",
         pipeline_templates=(
             ("bilateral", "clahe"),
             ("median", "clahe"),
@@ -296,17 +309,18 @@ _register(
             "edge_preservation",
         ),
         objectives=(
-            ObjectiveSpec("edge_accuracy", "Edge Accuracy", "edge_density", "maximize", 0.01, 0.25),
+            ObjectiveSpec("edge_density", "Edge Density", "edge_density", "maximize", 0.01, 0.25),
             ObjectiveSpec("continuity", "Continuity", "edge_continuity", "maximize", 0.0, 0.5),
             ObjectiveSpec("noise_control", "Noise Control", "noise_estimate", "minimize", 2.0, 50.0),
             ObjectiveSpec("processing_speed", "Processing Speed", "processing_time_ms", "minimize", 1.0, 200.0),
         ),
         default_weights={
-            "edge_accuracy": 0.40,
+            "edge_density": 0.40,
             "continuity": 0.30,
             "noise_control": 0.20,
             "processing_speed": 0.10,
         },
+        objective_aliases={"edge_accuracy": "edge_density"},
         pipeline_templates=(
             ("grayscale", "gaussian", "canny"),
             ("grayscale", "median", "clahe", "canny"),
@@ -341,6 +355,9 @@ _register(
             ("grayscale", "median", "otsu"),
             ("grayscale", "median", "clahe", "otsu"),
             ("grayscale", "bilateral", "otsu"),
+            ("grayscale", "gaussian", "threshold"),
+            ("grayscale", "median", "threshold"),
+            ("grayscale", "clahe", "threshold"),
         ),
         search_grids=COMMON_SEARCH_GRIDS,
     )
@@ -481,6 +498,7 @@ _register(
             "image_quality": 0.20,
             "sharpness": 0.10,
         },
+        profile="reference_aware",
         pipeline_templates=(
             ("nlm_denoise",),
             ("nlm_denoise", "clahe"),
@@ -497,19 +515,20 @@ _register(
         name="欠陥検出前処理",
         category="工業・検査",
         description="傷・異物・欠陥を見つけやすくする検出前処理を探索する。",
-        metrics=("detection_density", "contrast", "edge_density", "noise_estimate"),
+        metrics=("diagnostic_detection_coverage", "contrast", "edge_density", "noise_estimate"),
         objectives=(
-            ObjectiveSpec("detections", "Detections", "detection_density", "maximize", 0.01, 0.4),
+            ObjectiveSpec("detection_coverage", "Diagnostic Detection Coverage", "diagnostic_detection_coverage", "maximize", 0.01, 0.4),
             ObjectiveSpec("contrast", "Contrast", "contrast", "maximize", 15.0, 100.0),
             ObjectiveSpec("edges", "Edges", "edge_density", "maximize", 0.01, 0.35),
             ObjectiveSpec("noise_control", "Noise Control", "noise_estimate", "minimize", 2.0, 40.0),
         ),
         default_weights={
-            "detections": 0.35,
+            "detection_coverage": 0.35,
             "contrast": 0.25,
             "edges": 0.20,
             "noise_control": 0.20,
         },
+        objective_aliases={"detections": "detection_coverage"},
         pipeline_templates=(
             ("nlm_denoise", "clahe", "contour_detection"),
             ("bilateral", "clahe", "contour_detection"),
@@ -535,14 +554,14 @@ _register(
             "edge_density",
             "edge_continuity",
             "contrast",
-            "detection_density",
+            "diagnostic_detection_coverage",
             "noise_estimate",
         ),
         objectives=(
             ObjectiveSpec("vessel_response", "Vessel Response", "edge_density", "maximize", 0.02, 0.45),
             ObjectiveSpec("continuity", "Continuity", "edge_continuity", "maximize", 0.1, 0.9),
             ObjectiveSpec("contrast", "Contrast", "contrast", "maximize", 15.0, 100.0),
-            ObjectiveSpec("structure", "Structure Density", "detection_density", "maximize", 0.01, 0.35),
+            ObjectiveSpec("structure", "Diagnostic Structure Coverage", "diagnostic_detection_coverage", "maximize", 0.01, 0.35),
             ObjectiveSpec("noise_control", "Noise Control", "noise_estimate", "minimize", 2.0, 45.0),
         ),
         default_weights={

@@ -35,5 +35,12 @@ Thumbs.db
 # Local experiment history / assets / models
 backend/data/experiments/
 backend/data/assets/
+backend/data/runs/
+backend/data/studies/
+backend/data/datasets/
+backend/data/_bench/
 backend/models/manifest.json
 backend/models/*.onnx
+
+# Built launcher binary
+Start-Lab.exe
