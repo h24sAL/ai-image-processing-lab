@@ -66,8 +66,13 @@ class PipelineEngine:
             execution_mode = ExecutionMode(execution_mode)
         self.execution_mode = execution_mode
 
-    def validate_types(self, steps: list[PipelineStep]) -> None:
-        current = ArtifactKind.IMAGE_COLOR
+    def validate_types(
+        self,
+        steps: list[PipelineStep],
+        *,
+        initial_kind: ArtifactKind = ArtifactKind.IMAGE_COLOR,
+    ) -> None:
+        current = initial_kind
         for step in steps:
             if not step.enabled:
                 continue
@@ -199,21 +204,62 @@ class PipelineEngine:
             previous = None
 
         try:
-            return self._execute_impl(image, steps, keep_intermediates=keep_intermediates)
+            return self._execute_impl(
+                image,
+                steps,
+                keep_intermediates=keep_intermediates,
+                initial_artifact=None,
+            )
+        finally:
+            if previous is not None:
+                self.execution_mode = previous
+
+    def execute_from_artifact(
+        self,
+        artifact: TypedArtifact,
+        steps: list[PipelineStep],
+        *,
+        keep_intermediates: bool = True,
+        execution_mode: ExecutionMode | str | None = None,
+    ) -> PipelineExecutionResult:
+        """Continue a pipeline from a typed artifact produced by a graph parent node."""
+        if artifact is None:
+            raise ValueError("Input artifact is empty")
+
+        mode = self.execution_mode
+        if execution_mode is not None:
+            mode = ExecutionMode(execution_mode) if isinstance(execution_mode, str) else execution_mode
+            previous = self.execution_mode
+            self.execution_mode = mode
+        else:
+            previous = None
+
+        try:
+            return self._execute_impl(
+                None,
+                steps,
+                keep_intermediates=keep_intermediates,
+                initial_artifact=artifact,
+            )
         finally:
             if previous is not None:
                 self.execution_mode = previous
 
     def _execute_impl(
         self,
-        image: np.ndarray,
+        image: np.ndarray | None,
         steps: list[PipelineStep],
         *,
         keep_intermediates: bool,
+        initial_artifact: TypedArtifact | None,
     ) -> PipelineExecutionResult:
-        self.validate_types(steps)
-
-        current_artifact = self._prepare_input_artifact(image)
+        if initial_artifact is None:
+            if image is None:
+                raise ValueError("Input image is empty")
+            current_artifact = self._prepare_input_artifact(image)
+        else:
+            current_artifact = initial_artifact
+        self.validate_types(steps, initial_kind=current_artifact.kind)
         preview = artifact_to_preview_bgr(current_artifact)
         intermediates: list[np.ndarray] = [preview.copy()] if keep_intermediates else []
         intermediate_artifacts: list[TypedArtifact] = (

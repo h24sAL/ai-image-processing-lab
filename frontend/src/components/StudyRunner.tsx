@@ -6,6 +6,7 @@ import {
   isStudySealed,
   lifecycleLabel,
 } from "../utils/studyLifecycle";
+import { StudyProgressMonitor } from "./StudyProgressMonitor";
 
 interface Props {
   study: StudyDetail | null;
@@ -21,15 +22,6 @@ interface Props {
   onCancelJob?: () => void;
   onCreateStudyVersion?: () => void;
   onVerifyManifest?: (manifestRunId: string) => void;
-}
-
-function formatElapsed(ms?: number): string {
-  if (ms == null || Number.isNaN(ms)) return "—";
-  const sec = Math.round(ms / 1000);
-  if (sec < 60) return `${sec}s`;
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${m}m ${s}s`;
 }
 
 function runKindLabel(kind?: string): string {
@@ -69,7 +61,6 @@ export function StudyRunner({
   const jobActive = Boolean(
     activeJob && ["QUEUED", "RUNNING", "PAUSING", "PAUSED"].includes(activeJob.state),
   );
-  const progress = activeJob?.progress ?? {};
 
   useEffect(() => {
     let cancelled = false;
@@ -293,42 +284,10 @@ export function StudyRunner({
 
           {activeJob && (
             <div className="job-progress" style={{ marginTop: "0.75rem" }}>
-              <p className="muted mono">
-                job={activeJob.id.slice(0, 8)}… · state={activeJob.state} · concurrency=1
-                (fixed)
-              </p>
-              <p className="muted mono">
-                heartbeat={activeJob.heartbeat_at ?? "—"} · updated=
-                {activeJob.updated_at ?? "—"} · lease=
-                {activeJob.lease_owner
-                  ? `${activeJob.lease_owner} until ${activeJob.lease_expires_at ?? "?"}`
-                  : "unclaimed / waiting for worker"}
-              </p>
-              {(progress.recovery || activeJob.state === "QUEUED") && (
-                <p className="muted">
-                  {progress.recovery
-                    ? "Recovery: resuming from checkpoints / reclaiming stale lease…"
-                    : workerStatus?.running
-                      ? "Queued — waiting for single Study worker to claim…"
-                      : "Waiting for Study worker (python -m app.workers.study_worker)…"}
-                </p>
-              )}
-              <p className="muted mono">
-                progress {progress.completed ?? 0}/{progress.total ?? "?"} · failed=
-                {progress.failed_count ?? 0} · elapsed={formatElapsed(progress.elapsed_ms)}
-              </p>
-              <p className="muted mono">
-                phase={progress.phase ?? "—"} · split={progress.current_split ?? "—"} · seed=
-                {progress.current_seed ?? "—"} · image={progress.current_image ?? "—"} · cand=
-                {progress.current_candidate ?? "—"}
-              </p>
-              {activeJob.tentative_validation_best != null && (
-                <p className="muted mono">
-                  tentative validation best:{" "}
-                  {JSON.stringify(activeJob.tentative_validation_best)}
-                </p>
-              )}
-              {activeJob.error && <p className="muted">error: {activeJob.error}</p>}
+              <StudyProgressMonitor
+                job={activeJob}
+                workerRunning={Boolean(workerStatus?.running)}
+              />
               {jobActive && (
                 <div className="button-row">
                   {activeJob.state === "RUNNING" && (

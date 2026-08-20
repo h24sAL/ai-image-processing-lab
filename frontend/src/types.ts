@@ -40,6 +40,23 @@ export interface PipelineStep {
   enabled: boolean;
 }
 
+export interface PipelineGraphNode extends PipelineStep {
+  id: string;
+  parent_id: string | null;
+  output_name?: string;
+}
+
+export interface PipelineGraph {
+  nodes: PipelineGraphNode[];
+}
+
+export interface PipelineGraphOutput {
+  id: string;
+  nodeId: string;
+  name: string;
+  steps: PipelineStep[];
+}
+
 export interface EvaluationResult {
   metrics: Record<string, number>;
   metric_details?: Record<string, MetricDetail>;

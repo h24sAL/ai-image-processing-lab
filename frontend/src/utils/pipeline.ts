@@ -26,6 +26,26 @@ export function moveStep(
   return next;
 }
 
+export function moveStepTo(
+  steps: PipelineStep[],
+  fromIndex: number,
+  toIndex: number,
+): PipelineStep[] {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= steps.length ||
+    toIndex >= steps.length
+  ) {
+    return steps;
+  }
+  const next = [...steps];
+  const [item] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, item);
+  return next;
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;

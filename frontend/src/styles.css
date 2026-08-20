@@ -435,6 +435,691 @@ button.danger {
   padding: 0.5rem 0;
 }
 
+/* Long-running study computation monitor, inspired by the reference signal UI. */
+.compute-monitor {
+  --monitor-signal: #d2ff4d;
+  position: relative;
+  overflow: hidden;
+  padding: 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--monitor-signal) 28%, var(--line));
+  border-radius: 1rem;
+  background:
+    radial-gradient(circle at 14% 18%, color-mix(in srgb, var(--monitor-signal) 10%, transparent), transparent 32%),
+    linear-gradient(145deg, rgba(7, 13, 10, 0.94), rgba(16, 28, 22, 0.88));
+  box-shadow: inset 0 0 38px rgba(0, 0, 0, 0.28);
+}
+
+.compute-monitor::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.28;
+  background-image: radial-gradient(circle at 1px 1px, rgba(210, 255, 77, 0.12) 1px, transparent 0);
+  background-size: 22px 22px;
+  mask-image: linear-gradient(90deg, black, transparent 72%);
+}
+
+.compute-monitor--delayed { --monitor-signal: #ffcb6b; }
+.compute-monitor--stale,
+.compute-monitor--waiting { --monitor-signal: #ff6b6b; }
+.compute-monitor--done { --monitor-signal: #3ecf8e; }
+
+.compute-monitor__topline,
+.compute-monitor__core,
+.phase-rail,
+.compute-context,
+.compute-best,
+.compute-monitor__notice,
+.compute-monitor__error {
+  position: relative;
+  z-index: 1;
+}
+
+.compute-monitor__topline {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  align-items: center;
+  margin-bottom: 0.65rem;
+}
+
+.compute-signal {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  color: var(--monitor-signal);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.compute-signal small {
+  color: var(--muted);
+  font-size: 0.66rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.compute-signal__dot,
+.pipeline-live-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--monitor-signal, var(--accent));
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--monitor-signal, var(--accent)) 12%, transparent),
+    0 0 14px color-mix(in srgb, var(--monitor-signal, var(--accent)) 65%, transparent);
+  animation: compute-pulse 1.45s ease-in-out infinite;
+}
+
+.compute-monitor__job {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.compute-monitor__core {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 1rem;
+  align-items: center;
+}
+
+.progress-orbit {
+  position: relative;
+  width: 112px;
+  height: 112px;
+}
+
+.progress-orbit svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--monitor-signal) 30%, transparent));
+}
+
+.progress-orbit circle { fill: none; stroke-width: 7; }
+.progress-orbit__track { stroke: rgba(255, 255, 255, 0.07); }
+.progress-orbit__value {
+  stroke: var(--monitor-signal);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.progress-orbit--indeterminate .progress-orbit__value { animation: orbit-search 1.4s linear infinite; }
+
+.progress-orbit__label {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  font-family: "IBM Plex Mono", monospace;
+}
+.progress-orbit__label strong { color: var(--monitor-signal); font-size: 1.35rem; line-height: 1; }
+.progress-orbit__label span { margin-top: 0.28rem; color: var(--muted); font-size: 0.68rem; }
+.compute-monitor__readout { min-width: 0; }
+
+.compute-activity {
+  height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 0.5rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--monitor-signal) 18%, transparent);
+}
+
+.compute-activity span {
+  width: 4px;
+  height: 16%;
+  border-radius: 999px;
+  background: var(--monitor-signal);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--monitor-signal) 50%, transparent);
+  animation: compute-wave 1.05s ease-in-out infinite;
+}
+.compute-monitor--waiting .compute-activity span,
+.compute-monitor--done .compute-activity span { animation-play-state: paused; opacity: 0.35; }
+
+.compute-readout-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  padding-top: 0.65rem;
+}
+.compute-readout-grid div,
+.compute-context div { min-width: 0; }
+.compute-readout-grid span,
+.compute-context span,
+.compute-best > span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.64rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.compute-readout-grid strong {
+  display: block;
+  margin-top: 0.14rem;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.88rem;
+}
+.value-danger { color: var(--danger); }
+
+.phase-rail {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 0.9rem 0 0;
+  padding: 0;
+}
+.phase-rail__item {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 0.28rem;
+  color: rgba(155, 176, 164, 0.48);
+  font-size: 0.64rem;
+}
+.phase-rail__item::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 10px;
+  left: 50%;
+  width: 100%;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.09);
+}
+.phase-rail__item:last-child::after { display: none; }
+.phase-rail__node {
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 50%;
+  background: #101a15;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.62rem;
+}
+.phase-rail__item--done,
+.phase-rail__item--current { color: var(--monitor-signal); }
+.phase-rail__item--done .phase-rail__node,
+.phase-rail__item--current .phase-rail__node {
+  border-color: var(--monitor-signal);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--monitor-signal) 24%, transparent);
+}
+.phase-rail__item--done::after { background: color-mix(in srgb, var(--monitor-signal) 55%, transparent); }
+.phase-rail__item--current .phase-rail__node {
+  color: #0b120e;
+  background: var(--monitor-signal);
+  animation: compute-pulse 1.45s ease-in-out infinite;
+}
+
+.compute-context {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.8rem;
+}
+.compute-context div {
+  padding: 0.48rem 0.55rem;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 0.58rem;
+  background: rgba(255, 255, 255, 0.025);
+}
+.compute-context strong {
+  display: block;
+  overflow: hidden;
+  margin-top: 0.15rem;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compute-best {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.15rem 0.65rem;
+  align-items: center;
+  margin-top: 0.65rem;
+  padding: 0.55rem 0.65rem;
+  border-left: 2px solid var(--monitor-signal);
+  border-radius: 0.2rem 0.55rem 0.55rem 0.2rem;
+  background: color-mix(in srgb, var(--monitor-signal) 6%, transparent);
+}
+.compute-best strong { color: var(--monitor-signal); font-family: "IBM Plex Mono", monospace; }
+.compute-best code {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.67rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compute-monitor__notice,
+.compute-monitor__error {
+  margin: 0.65rem 0 0;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.55rem;
+  font-size: 0.78rem;
+}
+.compute-monitor__notice { color: var(--muted); background: rgba(255, 255, 255, 0.035); }
+.compute-monitor__error {
+  color: #ffb4b4;
+  border: 1px solid rgba(255, 107, 107, 0.28);
+  background: rgba(255, 107, 107, 0.08);
+}
+
+@keyframes compute-pulse {
+  0%, 100% { opacity: 0.62; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.14); }
+}
+@keyframes compute-wave {
+  0%, 100% { height: 16%; opacity: 0.42; }
+  50% { height: 88%; opacity: 1; }
+}
+@keyframes orbit-search { to { transform: rotate(360deg); transform-origin: 56px 56px; } }
+
+/* Shared graph shell and node primitives. */
+.pipeline-flow-wrap {
+  margin-top: 0.9rem;
+  overflow: hidden;
+  border: 1px solid rgba(62, 207, 142, 0.18);
+  border-radius: 1rem;
+  background:
+    radial-gradient(circle at 1px 1px, rgba(62, 207, 142, 0.09) 1px, transparent 0),
+    linear-gradient(150deg, rgba(7, 12, 9, 0.92), rgba(14, 25, 19, 0.82));
+  background-size: 26px 26px, auto;
+}
+
+.pipeline-flow-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(6, 10, 8, 0.65);
+  font-size: 0.75rem;
+}
+
+.pipeline-flow-toolbar > div {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pipeline-live-dot { --monitor-signal: #3ecf8e; }
+
+.flow-terminal__port,
+.flow-node__ports span {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #122219;
+  border-radius: 50%;
+  background: var(--accent-2);
+  box-shadow: 0 0 9px rgba(62, 207, 142, 0.65);
+}
+
+.flow-node__ports span:first-child { left: -5px; top: calc(50% - 5px); }
+.flow-node__ports span:last-child {
+  right: -5px;
+  top: calc(50% - 5px);
+  background: var(--accent);
+}
+
+.flow-node__index {
+  color: var(--accent-2);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.63rem;
+}
+
+.flow-node__category {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.58rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pipeline-inspector {
+  position: relative;
+  z-index: 4;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 0.8rem;
+  background:
+    radial-gradient(circle at 100% 0, rgba(210, 255, 77, 0.06), transparent 35%),
+    rgba(8, 14, 10, 0.96);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(62, 207, 142, 0.25) transparent;
+}
+
+.pipeline-inspector > header {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.pipeline-inspector > header span {
+  color: var(--accent-2);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.pipeline-inspector__selection {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0.7rem 0;
+  padding: 0.58rem;
+  border-left: 2px solid var(--accent);
+  border-radius: 0.15rem 0.55rem 0.55rem 0.15rem;
+  background: rgba(210, 255, 77, 0.045);
+}
+
+.pipeline-inspector__selection span,
+.pipeline-inspector__selection small {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.pipeline-inspector__selection strong { color: var(--accent); }
+.pipeline-inspector .field { font-size: 0.77rem; }
+
+/* Fixed-size DAG editor. Large graphs stay inside this scrollable field. */
+.pipeline-graph-wrap { overflow: hidden; }
+
+.pipeline-graph-toolbar {
+  min-height: 48px;
+  padding-inline: 0.85rem;
+}
+
+.graph-zoom-controls {
+  display: flex;
+  gap: 0.3rem;
+  align-items: center;
+}
+
+.graph-zoom-controls button {
+  padding: 0.28rem 0.48rem;
+  border-radius: 0.4rem;
+  font-size: 0.65rem;
+}
+
+.graph-zoom-controls button[aria-pressed="true"] {
+  border-color: rgba(210, 255, 77, 0.55);
+  color: var(--accent);
+  background: rgba(210, 255, 77, 0.08);
+}
+
+.pipeline-graph-workbench {
+  height: 610px;
+  display: grid;
+  grid-template-columns: minmax(620px, 1fr) 310px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: #080e0a;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(62, 207, 142, 0.3) transparent;
+}
+
+.pipeline-graph-viewport {
+  position: relative;
+  min-width: 0;
+  height: 610px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-right: 1px solid rgba(62, 207, 142, 0.15);
+  background:
+    linear-gradient(rgba(62, 207, 142, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(62, 207, 142, 0.035) 1px, transparent 1px),
+    radial-gradient(circle at 30% 20%, rgba(62, 207, 142, 0.05), transparent 38%),
+    #080e0a;
+  background-size: 26px 26px, 26px 26px, auto, auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(62, 207, 142, 0.3) transparent;
+}
+
+.pipeline-graph-scaler,
+.pipeline-graph-surface {
+  position: relative;
+  transform-origin: top left;
+}
+
+.pipeline-graph-surface { isolation: isolate; }
+
+.pipeline-graph-edges {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.pipeline-graph-edge {
+  fill: none;
+  stroke: rgba(62, 207, 142, 0.68);
+  stroke-width: 2;
+}
+
+.pipeline-graph-edge--halo {
+  stroke: rgba(62, 207, 142, 0.12);
+  stroke-width: 10;
+  filter: blur(2px);
+}
+
+.pipeline-graph-edge--output {
+  stroke: rgba(210, 255, 77, 0.78);
+  stroke-dasharray: 5 4;
+}
+
+.pipeline-graph-packet {
+  fill: var(--accent);
+  filter: drop-shadow(0 0 5px rgba(210, 255, 77, 0.95));
+}
+
+.graph-input-node,
+.graph-output-node,
+.graph-method-node {
+  position: absolute;
+  z-index: 2;
+}
+
+.graph-input-node {
+  width: 92px;
+  height: 104px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.12rem;
+  border: 1px solid rgba(62, 207, 142, 0.4);
+  border-radius: 0.7rem 1.8rem 1.8rem 0.7rem;
+  color: var(--ink);
+  background: rgba(14, 29, 20, 0.98);
+  box-shadow: inset 0 0 22px rgba(62, 207, 142, 0.06), 0 0 16px rgba(62, 207, 142, 0.08);
+}
+
+.graph-input-node--selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 20px rgba(210, 255, 77, 0.07), 0 0 0 3px rgba(210, 255, 77, 0.1);
+}
+
+.graph-input-node small,
+.graph-output-node small {
+  color: var(--muted);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.54rem;
+  letter-spacing: 0.1em;
+}
+
+.graph-input-node strong { color: var(--accent-2); }
+.graph-input-node > span:not(.flow-terminal__port),
+.graph-output-node > span { color: var(--muted); font-size: 0.6rem; }
+.graph-input-node .flow-terminal__port { right: -5px; top: calc(50% - 5px); }
+
+.graph-method-node {
+  width: 178px;
+  height: 158px;
+  padding: 0.65rem;
+  border: 1px solid rgba(62, 207, 142, 0.28);
+  border-radius: 0.82rem;
+  outline: none;
+  color: var(--ink);
+  background: linear-gradient(145deg, rgba(28, 46, 36, 0.98), rgba(11, 20, 15, 0.99));
+  box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.18), 0 8px 20px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease;
+}
+
+.graph-method-node:hover,
+.graph-method-node:focus-visible { border-color: rgba(62, 207, 142, 0.68); }
+.graph-method-node--selected {
+  z-index: 3;
+  border-color: var(--accent);
+  box-shadow: inset 0 0 25px rgba(210, 255, 77, 0.055), 0 0 0 3px rgba(210, 255, 77, 0.11), 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.graph-method-node--disabled { opacity: 0.48; filter: saturate(0.35); }
+
+.graph-method-node__header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.graph-method-node > strong,
+.graph-method-node > code {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-method-node > strong { margin-top: 0.65rem; font-size: 0.88rem; }
+.graph-method-node > code { margin-top: 0.28rem; color: var(--muted); font-size: 0.56rem; }
+
+.graph-branch-count {
+  padding: 0.08rem 0.32rem;
+  border: 1px solid rgba(210, 255, 77, 0.35);
+  border-radius: 999px;
+  color: var(--accent);
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.57rem;
+}
+
+.graph-method-node__actions {
+  position: absolute;
+  right: 0.58rem;
+  bottom: 0.55rem;
+  left: 0.58rem;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.35rem;
+}
+
+.graph-method-node__actions button {
+  min-width: 0;
+  padding: 0.24rem 0.38rem;
+  border-radius: 0.4rem;
+  font-size: 0.62rem;
+}
+
+.graph-node-enabled { color: var(--accent-2); border-color: rgba(62, 207, 142, 0.38); }
+
+.graph-output-node {
+  width: 112px;
+  height: 72px;
+  display: grid;
+  place-content: center;
+  gap: 0.08rem;
+  overflow: hidden;
+  padding: 0.45rem;
+  border: 1px solid rgba(210, 255, 77, 0.42);
+  border-radius: 50%;
+  color: var(--ink);
+  background: rgba(22, 32, 17, 0.98);
+  box-shadow: inset 0 0 22px rgba(210, 255, 77, 0.07), 0 0 18px rgba(210, 255, 77, 0.08);
+  text-align: center;
+}
+
+.graph-output-node strong {
+  overflow: hidden;
+  color: var(--accent);
+  font-size: 0.68rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-empty-hint {
+  position: absolute;
+  z-index: 1;
+  left: 180px;
+  top: calc(50% - 42px);
+  width: 300px;
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem;
+  border: 1px dashed rgba(62, 207, 142, 0.25);
+  border-radius: 0.7rem;
+  color: var(--muted);
+  background: rgba(62, 207, 142, 0.025);
+  font-size: 0.72rem;
+}
+
+.graph-empty-hint strong { color: var(--ink); }
+
+.graph-inspector {
+  height: 610px;
+  max-height: none;
+  overflow-y: auto;
+  border-left: 0;
+}
+
+.graph-method-picker {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.7rem 0;
+  padding: 0.6rem;
+  border: 1px solid rgba(62, 207, 142, 0.18);
+  border-radius: 0.65rem;
+  background: rgba(62, 207, 142, 0.035);
+}
+
+.graph-method-picker button { width: 100%; }
+.graph-method-picker p { margin: 0; color: var(--muted); font-size: 0.66rem; }
+.graph-method-picker p strong { color: var(--accent-2); }
+.graph-parent-field { margin-bottom: 0.65rem; }
+
+.graph-parameter-section {
+  margin-top: 0.7rem;
+  padding-top: 0.65rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.graph-parameter-section h4 { margin: 0 0 0.6rem; }
+.graph-delete-subtree { width: 100%; margin-top: 0.8rem; }
+
+.pipeline-graph-help {
+  margin: 0.7rem 0 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+@keyframes signal-travel {
+  from { transform: translateX(0); opacity: 0; }
+  12% { opacity: 1; }
+  88% { opacity: 1; }
+  to { transform: translateX(54px); opacity: 0; }
+}
+
 .intermediates {
   margin-top: 1rem;
 }
@@ -972,5 +1657,86 @@ button.danger {
   .hero {
     flex-direction: column;
     align-items: start;
+  }
+
+  .graph-inspector {
+    height: 610px;
+    max-height: 610px;
+    border-top: 0;
+  }
+
+  .compute-context {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .compute-monitor__core {
+    grid-template-columns: 92px minmax(0, 1fr);
+    gap: 0.65rem;
+  }
+
+  .progress-orbit {
+    width: 88px;
+    height: 88px;
+  }
+
+  .compute-readout-grid {
+    grid-template-columns: 1fr;
+    gap: 0.28rem;
+  }
+
+  .compute-readout-grid div {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .compute-activity {
+    height: 28px;
+  }
+
+  .phase-rail__item > span:last-child {
+    font-size: 0.53rem;
+  }
+
+  .compute-context {
+    grid-template-columns: 1fr;
+  }
+
+  .pipeline-flow-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .pipeline-flow-toolbar > div {
+    width: 100%;
+    align-items: flex-start;
+  }
+
+  .pipeline-graph-toolbar > div:first-child {
+    width: auto;
+  }
+
+  .graph-zoom-controls {
+    width: 100%;
+    overflow-x: auto;
+  }
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .compute-signal__dot,
+  .pipeline-live-dot,
+  .compute-activity span,
+  .phase-rail__item--current .phase-rail__node,
+  .progress-orbit--indeterminate .progress-orbit__value {
+    animation: none;
+  }
+
+  .pipeline-graph-packet { display: none; }
+
+  .progress-orbit__value {
+    transition: none;
   }
 }

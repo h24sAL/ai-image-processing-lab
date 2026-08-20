@@ -129,3 +129,89 @@ def test_compare_pipelines() -> None:
     assert (
         body["candidates"][0]["evaluation"]["metric_details"]["ssim"]["status"] == "unavailable"
     )
+
+
+def test_compare_pipelines_rejects_more_than_eight_branches() -> None:
+    payload = {
+        "image_base64": "not-decoded-because-limit-is-checked-first",
+        "candidates": [
+            {
+                "name": f"Pipeline {index}",
+                "steps": [{"algorithm_id": "grayscale", "parameters": {}}],
+            }
+            for index in range(9)
+        ],
+    }
+    response = client.post("/api/pipeline/compare", json=payload)
+    assert response.status_code == 400
+    assert "Up to 8 pipeline branches" in response.json()["detail"]
+
+
+def test_run_branching_pipeline_graph() -> None:
+    image = np.random.default_rng(3).integers(0, 256, size=(48, 48, 3), dtype=np.uint8)
+    payload = {
+        "image_base64": _encode_png(image),
+        "nodes": [
+            {
+                "node_id": "gray",
+                "parent_id": None,
+                "step": {"algorithm_id": "grayscale", "parameters": {}},
+            },
+            {
+                "node_id": "smooth",
+                "parent_id": "gray",
+                "step": {
+                    "algorithm_id": "gaussian",
+                    "parameters": {"kernel_size": 3, "sigma_x": 1.0, "sigma_y": 1.0},
+                },
+            },
+            {
+                "node_id": "edges",
+                "parent_id": "gray",
+                "step": {
+                    "algorithm_id": "canny",
+                    "parameters": {
+                        "threshold_low": 50,
+                        "threshold_high": 150,
+                        "aperture_size": 3,
+                    },
+                },
+            },
+        ],
+        "outputs": [
+            {"node_id": "smooth", "name": "Smoothed"},
+            {"node_id": "edges", "name": "Edges"},
+        ],
+        "keep_intermediates": True,
+    }
+    response = client.post("/api/pipeline/graph/run", json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [candidate["name"] for candidate in body["candidates"]] == [
+        "Smoothed",
+        "Edges",
+    ]
+    assert [len(candidate["steps"]) for candidate in body["candidates"]] == [2, 2]
+    assert body["candidates"][0]["steps"][0] == body["candidates"][1]["steps"][0]
+
+
+def test_run_pipeline_graph_rejects_cycles() -> None:
+    payload = {
+        "image_base64": "cycle-is-checked-before-image-decode",
+        "nodes": [
+            {
+                "node_id": "a",
+                "parent_id": "b",
+                "step": {"algorithm_id": "grayscale", "parameters": {}},
+            },
+            {
+                "node_id": "b",
+                "parent_id": "a",
+                "step": {"algorithm_id": "grayscale", "parameters": {}},
+            },
+        ],
+        "outputs": [{"node_id": "b", "name": "Invalid"}],
+    }
+    response = client.post("/api/pipeline/graph/run", json=payload)
+    assert response.status_code == 400
+    assert "cycle" in response.json()["detail"].lower()

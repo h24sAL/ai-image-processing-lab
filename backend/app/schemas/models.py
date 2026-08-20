@@ -100,6 +100,24 @@ class CompareRequest(BaseModel):
     keep_intermediates: bool = False
 
 
+class PipelineGraphNodeSchema(BaseModel):
+    node_id: str
+    parent_id: str | None = None
+    step: PipelineStepSchema
+
+
+class PipelineGraphOutputSchema(BaseModel):
+    node_id: str
+    name: str
+
+
+class PipelineGraphRunRequest(BaseModel):
+    image_base64: str
+    nodes: list[PipelineGraphNodeSchema]
+    outputs: list[PipelineGraphOutputSchema]
+    keep_intermediates: bool = True
+
+
 class CandidateResultSchema(BaseModel):
     name: str
     output_base64: str

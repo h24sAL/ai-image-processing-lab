@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Algorithm } from "../types";
-import { createStep, formatBytes, moveStep } from "./pipeline";
+import { createStep, formatBytes, moveStep, moveStepTo } from "./pipeline";
 
 const dummyAlgo: Algorithm = {
   id: "gaussian",
@@ -32,6 +32,14 @@ describe("pipeline utils", () => {
     const moved = moveStep([a, b], 0, 1);
     expect(moved[0].algorithm_id).toBe("median");
     expect(moved[1].algorithm_id).toBe("gaussian");
+  });
+
+  it("moveStepTo supports visual drag reordering", () => {
+    const a = createStep(dummyAlgo);
+    const b = createStep({ ...dummyAlgo, id: "median", name: "Median" });
+    const c = createStep({ ...dummyAlgo, id: "canny", name: "Canny" });
+    const moved = moveStepTo([a, b, c], 0, 2);
+    expect(moved.map((step) => step.algorithm_id)).toEqual(["median", "canny", "gaussian"]);
   });
 
   it("formatBytes", () => {

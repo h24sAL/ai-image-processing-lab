@@ -13,6 +13,8 @@ import type {
   OptimizeProgressEvent,
   OptimizeResponse,
   ParseGoalResponse,
+  PipelineGraph,
+  PipelineGraphOutput,
   PipelineRunResponse,
   PipelineStep,
   RunDetail,
@@ -212,6 +214,37 @@ export async function comparePipelines(
       image_base64: imageBase64,
       candidates,
       keep_intermediates: keepIntermediates,
+    }),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function runPipelineGraph(
+  imageBase64: string,
+  graph: PipelineGraph,
+  outputs: PipelineGraphOutput[],
+): Promise<CompareResponse> {
+  const res = await apiFetch(`${API_BASE}/pipeline/graph/run`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      image_base64: imageBase64,
+      nodes: graph.nodes.map((node) => ({
+        node_id: node.id,
+        parent_id: node.parent_id,
+        step: {
+          step_id: node.step_id,
+          algorithm_id: node.algorithm_id,
+          parameters: node.parameters,
+          enabled: node.enabled,
+        },
+      })),
+      outputs: outputs.map((output) => ({
+        node_id: output.nodeId,
+        name: output.name,
+      })),
+      keep_intermediates: true,
     }),
   });
   if (!res.ok) await parseError(res);

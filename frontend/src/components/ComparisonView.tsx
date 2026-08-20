@@ -62,7 +62,7 @@ export function ComparisonView({
 
   const emptyHint = !originalBase64
     ? "画像をアップロードしてください。その後 Manual で Run Pipeline、または Optimize を実行するとここに結果が並びます。"
-    : "Manual: Pipeline を組んで Run Pipeline、または Candidate を保存して Compare A/B/C。Optimize タブの結果もここに表示されます。";
+    : "Manual: Graph FieldでMethodを分岐し、Run Graph Outputsを実行すると各Leaf Outputが並びます。Optimizeの結果も表示されます。";
 
   return (
     <section className="panel panel--wide">
@@ -76,18 +76,18 @@ export function ComparisonView({
       ) : cards.length === 1 && originalBase64 && !runResult && !compareResult && !optimizeResult ? (
         <>
           <div className="compare-grid">
-            {cards.map((card) => (
-              <CompareCard key={card.title} card={card} />
+            {cards.map((card, index) => (
+              <CompareCard key={`${card.title}-${index}`} card={card} />
             ))}
           </div>
           <p className="muted" style={{ marginTop: "0.75rem" }}>
-            まだ出力がありません。Manual で Run Pipeline / Compare A/B/C、または Optimize を実行してください。
+            まだ出力がありません。Manualで選択中のPipeline、または全Pipelineを実行してください。
           </p>
         </>
       ) : (
         <div className="compare-grid">
-          {cards.map((card) => (
-            <CompareCard key={card.title} card={card} />
+          {cards.map((card, index) => (
+            <CompareCard key={`${card.title}-${index}`} card={card} />
           ))}
         </div>
       )}

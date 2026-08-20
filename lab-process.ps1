@@ -64,12 +64,12 @@ function Stop-PidFileIfMatches {
         [string]$Kind
     )
     if (-not (Test-Path $Path)) {
-        Write-Host "$Label: no pid file ($Path)"
+        Write-Host "${Label}: no pid file ($Path)"
         return
     }
     $procId = Read-PidFile $Path
     if ($null -eq $procId) {
-        Write-Host "$Label: invalid pid file contents; removing"
+        Write-Host "${Label}: invalid pid file contents; removing"
         Remove-Item $Path -Force -ErrorAction SilentlyContinue
         return
     }
@@ -86,7 +86,7 @@ function Stop-PidFileIfMatches {
         $matches = Test-CommandMatchesLabApi $proc.CommandLine
     }
     if (-not $matches) {
-        Write-Host "$Label: PID=$procId command line does not match lab $Kind; not killing. Removing stale pid file."
+        Write-Host "${Label}: PID=$procId command line does not match lab $Kind; not killing. Removing stale pid file."
         Write-Host "  cmd=$($proc.CommandLine)"
         Remove-Item $Path -Force -ErrorAction SilentlyContinue
         return
@@ -96,7 +96,7 @@ function Stop-PidFileIfMatches {
         Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 300
     } catch {
-        Write-Host "$Label: stop failed: $_"
+        Write-Host "${Label}: stop failed: $_"
     }
     Remove-Item $Path -Force -ErrorAction SilentlyContinue
 }

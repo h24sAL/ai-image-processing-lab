@@ -37,6 +37,7 @@ import {
   resumeStudyJob,
   runOptimizationStream,
   runPipeline,
+  runPipelineGraph,
   runStudyManifestVerification,
   setAccessPassword,
   uploadImage,
@@ -58,7 +59,6 @@ import type {
   AIAnalysis,
   AIOptimizationSuggestion,
   Algorithm,
-  CandidateDraft,
   CompareResponse,
   DatasetDetail,
   DatasetSummary,
@@ -70,6 +70,7 @@ import type {
   ImageInfo,
   OptimizeProgressEvent,
   OptimizeResponse,
+  PipelineGraph,
   ParsedGoal,
   PipelineRunResponse,
   PipelineStep,
@@ -82,7 +83,13 @@ import type {
   StudyJob,
   StudySummary,
 } from "./types";
-import { createStep } from "./utils/pipeline";
+import {
+  createEmptyPipelineGraph,
+  createGraphNode,
+  graphFromLinearSteps,
+  graphOutputs,
+  graphPathSteps,
+} from "./utils/pipelineGraph";
 
 type Mode = "manual" | "optimize" | "experiments" | "vision" | "studies";
 
@@ -91,16 +98,11 @@ export default function App() {
   const [goals, setGoals] = useState<GoalDefinition[]>([]);
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [imageInfo, setImageInfo] = useState<ImageInfo | null>(null);
-  const [steps, setSteps] = useState<PipelineStep[]>([]);
-  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [pipelineGraph, setPipelineGraph] = useState<PipelineGraph>(createEmptyPipelineGraph);
+  const [selectedGraphNodeId, setSelectedGraphNodeId] = useState<string | null>(null);
   const [runResult, setRunResult] = useState<PipelineRunResponse | null>(null);
   const [compareResult, setCompareResult] = useState<CompareResponse | null>(null);
   const [optimizeResult, setOptimizeResult] = useState<OptimizeResponse | null>(null);
-  const [candidates, setCandidates] = useState<CandidateDraft[]>([
-    { name: "Candidate A", steps: [] },
-    { name: "Candidate B", steps: [] },
-    { name: "Candidate C", steps: [] },
-  ]);
   const [mode, setMode] = useState<Mode>("manual");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -160,6 +162,24 @@ export default function App() {
   const [guideDismissed, setGuideDismissed] = useState(
     () => localStorage.getItem("ailab-guide-dismissed") === "1",
   );
+
+  const pipelineOutputs = useMemo(() => graphOutputs(pipelineGraph), [pipelineGraph]);
+  const selectedPathNodeId =
+    selectedGraphNodeId ?? pipelineOutputs[0]?.nodeId ?? pipelineGraph.nodes[0]?.id ?? null;
+  const steps = selectedPathNodeId ? graphPathSteps(pipelineGraph, selectedPathNodeId) : [];
+  const runnablePipelineCount = pipelineOutputs.length;
+
+  function handlePipelineGraphChange(next: PipelineGraph) {
+    setPipelineGraph(next);
+    setRunResult(null);
+    setCompareResult(null);
+  }
+
+  function setSteps(next: PipelineStep[]) {
+    const graph = graphFromLinearSteps(next);
+    handlePipelineGraphChange(graph);
+    setSelectedGraphNodeId(graph.nodes.at(-1)?.id ?? null);
+  }
 
   useEffect(() => {
     return () => {
@@ -294,7 +314,7 @@ export default function App() {
       return;
     }
     if (steps.length === 0) {
-      setError("Pipeline に少なくとも1つの処理を追加してください。");
+      setError("Graphに少なくとも1つのMethodを追加してください。");
       return;
     }
     setBusy(true);
@@ -311,24 +331,7 @@ export default function App() {
     }
   }
 
-  function assignCurrentToCandidate(index: number) {
-    setCandidates((prev) =>
-      prev.map((c, i) =>
-        i === index
-          ? {
-              ...c,
-              steps: steps.map((s) => ({
-                ...s,
-                step_id: crypto.randomUUID(),
-                parameters: { ...s.parameters },
-              })),
-            }
-          : c,
-      ),
-    );
-  }
-
-  function seedDefaultCandidates() {
+  function seedDefaultPipelines() {
     const gray = algoById.grayscale;
     const gaussian = algoById.gaussian;
     const median = algoById.median;
@@ -336,25 +339,25 @@ export default function App() {
     const clahe = algoById.clahe;
     if (!gray || !gaussian || !median || !canny || !clahe) return;
 
-    setCandidates([
-      {
-        name: "Candidate A",
-        steps: [createStep(gray), createStep(gaussian), createStep(canny)],
-      },
-      {
-        name: "Candidate B",
-        steps: [
-          createStep(gray),
-          createStep(median),
-          createStep(clahe),
-          createStep(canny),
-        ],
-      },
-      {
-        name: "Candidate C",
-        steps: [createStep(gray), createStep(median), createStep(canny)],
-      },
-    ]);
+    const grayNode = createGraphNode(gray, null);
+    const gaussianNode = createGraphNode(gaussian, grayNode.id);
+    const gaussianCanny = createGraphNode(canny, gaussianNode.id, "Gaussian + Canny");
+    const medianNode = createGraphNode(median, grayNode.id);
+    const medianCanny = createGraphNode(canny, medianNode.id, "Median + Canny");
+    const claheNode = createGraphNode(clahe, medianNode.id);
+    const claheCanny = createGraphNode(canny, claheNode.id, "Median + CLAHE + Canny");
+    handlePipelineGraphChange({
+      nodes: [
+        grayNode,
+        gaussianNode,
+        gaussianCanny,
+        medianNode,
+        medianCanny,
+        claheNode,
+        claheCanny,
+      ],
+    });
+    setSelectedGraphNodeId(grayNode.id);
   }
 
   async function handleCompare() {
@@ -362,16 +365,16 @@ export default function App() {
       setError("先に画像をアップロードしてください。");
       return;
     }
-    const active = candidates.filter((c) => c.steps.length > 0);
-    if (active.length === 0) {
-      setError("比較する Candidate に Pipeline を割り当ててください。");
+    if (pipelineOutputs.length === 0) {
+      setError("実行するGraph Outputがありません。Methodを追加してください。");
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const result = await comparePipelines(imageBase64, active, true);
+      const result = await runPipelineGraph(imageBase64, pipelineGraph, pipelineOutputs);
       setCompareResult(result);
+      setRunResult(null);
       setMode("manual");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -511,7 +514,6 @@ export default function App() {
       enabled: s.enabled ?? true,
     }));
     setSteps(next);
-    setSelectedIndex(next.length ? 0 : null);
     setMode("manual");
   }
 
@@ -1067,41 +1069,23 @@ export default function App() {
         <>
           <div className="hero__actions" style={{ marginBottom: "1rem" }}>
             <button type="button" className="primary" disabled={busy} onClick={handleRun}>
-              {busy ? "Running…" : "Run Pipeline"}
+              {busy ? "Running…" : "Run Selected Path"}
             </button>
             <button type="button" disabled={busy} onClick={handleCompare}>
-              Compare A/B/C
+              {busy ? "Running…" : `Run Graph Outputs (${runnablePipelineCount})`}
+            </button>
+            <button type="button" disabled={busy} onClick={seedDefaultPipelines}>
+              Load 3-way Example
             </button>
           </div>
 
           <PipelineBuilder
             algorithms={algorithms}
-            steps={steps}
-            selectedIndex={selectedIndex}
-            onChange={setSteps}
-            onSelect={setSelectedIndex}
+            graph={pipelineGraph}
+            selectedNodeId={selectedGraphNodeId}
+            onGraphChange={handlePipelineGraphChange}
+            onSelectNode={setSelectedGraphNodeId}
           />
-
-          <section className="panel panel--wide">
-            <header className="panel__header">
-              <h2>Comparison Slots</h2>
-              <p>現在の Pipeline を Candidate に保存して比較できます</p>
-            </header>
-            <div className="candidate-actions">
-              <button type="button" onClick={seedDefaultCandidates}>
-                Seed Default Candidates
-              </button>
-              {candidates.map((candidate, index) => (
-                <button
-                  key={candidate.name}
-                  type="button"
-                  onClick={() => assignCurrentToCandidate(index)}
-                >
-                  Save current → {candidate.name} ({candidate.steps.length} steps)
-                </button>
-              ))}
-            </div>
-          </section>
 
           <ComparisonView
             originalBase64={imageBase64}
@@ -1205,10 +1189,10 @@ export default function App() {
         <>
           <PipelineBuilder
             algorithms={algorithms}
-            steps={steps}
-            selectedIndex={selectedIndex}
-            onChange={setSteps}
-            onSelect={setSelectedIndex}
+            graph={pipelineGraph}
+            selectedNodeId={selectedGraphNodeId}
+            onGraphChange={handlePipelineGraphChange}
+            onSelectNode={setSelectedGraphNodeId}
           />
           <VisionPanel
             imageBase64={imageBase64}
