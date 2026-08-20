@@ -9,6 +9,7 @@ import numpy as np
 
 from app.core.algorithms.base import BaseAlgorithm
 from app.core.algorithms.registry import register_algorithm
+from app.core.artifacts.kinds import ArtifactKind
 from app.core.image_utils import to_bgr
 
 
@@ -18,6 +19,9 @@ class Grayscale(BaseAlgorithm):
     name = "Grayscale"
     category = "Color Processing"
     description = "Convert BGR image to grayscale (returned as 3-channel BGR for pipeline compatibility)."
+    input_types = (ArtifactKind.IMAGE_COLOR, ArtifactKind.IMAGE_GRAY)
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = []
 
     def apply(self, image: np.ndarray, params: dict[str, Any]) -> np.ndarray:
@@ -37,6 +41,9 @@ class GreenChannel(BaseAlgorithm):
     description = "Extract the green channel and return it as a 3-channel grayscale image."
     phase = 4
     tags = ["color", "channel", "green"]
+    input_types = (ArtifactKind.IMAGE_COLOR, ArtifactKind.IMAGE_GRAY)
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = []
 
     def apply(self, image: np.ndarray, params: dict[str, Any]) -> np.ndarray:

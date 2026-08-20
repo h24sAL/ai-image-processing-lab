@@ -55,6 +55,8 @@ def _serialize_candidate(record) -> OptimizeCandidateSchema:
         weighted_score=record.weighted_score,
         is_pareto_optimal=record.is_pareto_optimal,
         error=record.error,
+        candidate_label=getattr(record, "candidate_label", "Heuristic Candidate"),
+        scoring=getattr(record, "scoring", {}) or {},
     )
 
 

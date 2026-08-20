@@ -9,6 +9,7 @@ import numpy as np
 
 from app.core.algorithms.base import BaseAlgorithm, ParameterDefinition, ParameterType
 from app.core.algorithms.registry import register_algorithm
+from app.core.artifacts.kinds import ArtifactKind
 from app.core.image_utils import ensure_grayscale, ensure_uint8, to_bgr
 
 
@@ -20,6 +21,9 @@ class NonLocalMeansDenoise(BaseAlgorithm):
     description = "Edge-preserving denoising (OpenCV NLM). Phase 4 AI Denoising baseline."
     phase = 4
     tags = ["denoise", "ai", "restoration"]
+    input_types = (ArtifactKind.IMAGE_COLOR, ArtifactKind.IMAGE_GRAY)
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = [
         ParameterDefinition(
             name="h",
@@ -68,6 +72,9 @@ class SuperResolutionUpscale(BaseAlgorithm):
     )
     phase = 4
     tags = ["super-resolution", "ai", "upscale"]
+    input_types = (ArtifactKind.IMAGE_COLOR, ArtifactKind.IMAGE_GRAY)
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = [
         ParameterDefinition(
             name="scale",

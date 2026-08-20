@@ -9,6 +9,7 @@ import numpy as np
 
 from app.core.algorithms.base import BaseAlgorithm, ParameterDefinition, ParameterType
 from app.core.algorithms.registry import register_algorithm
+from app.core.artifacts.kinds import ArtifactKind
 
 
 @register_algorithm
@@ -17,6 +18,9 @@ class GaussianFilter(BaseAlgorithm):
     name = "Gaussian Filter"
     category = "Noise Reduction"
     description = "Smooth image using a Gaussian kernel."
+    input_types = (ArtifactKind.IMAGE_COLOR, ArtifactKind.IMAGE_GRAY)
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = [
         ParameterDefinition(
             name="kernel_size",
@@ -64,6 +68,9 @@ class MedianFilter(BaseAlgorithm):
     name = "Median Filter"
     category = "Noise Reduction"
     description = "Remove salt-and-pepper noise with a median filter."
+    input_types = (ArtifactKind.IMAGE_COLOR, ArtifactKind.IMAGE_GRAY)
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = [
         ParameterDefinition(
             name="kernel_size",
@@ -85,6 +92,9 @@ class BilateralFilter(BaseAlgorithm):
     name = "Bilateral Filter"
     category = "Noise Reduction"
     description = "Edge-preserving noise reduction."
+    input_types = (ArtifactKind.IMAGE_COLOR, ArtifactKind.IMAGE_GRAY)
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = [
         ParameterDefinition(
             name="diameter",

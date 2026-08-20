@@ -9,6 +9,7 @@ import numpy as np
 
 from app.core.algorithms.base import BaseAlgorithm, ParameterDefinition, ParameterType
 from app.core.algorithms.registry import register_algorithm
+from app.core.artifacts.kinds import ArtifactKind
 from app.core.image_utils import ensure_grayscale, ensure_uint8, to_bgr
 
 _OPS = {
@@ -101,6 +102,13 @@ class _FixedMorphBase(BaseAlgorithm):
     """Shared apply path for fixed morphology ops."""
 
     operation: str = "open"
+    input_types = (
+        ArtifactKind.IMAGE_COLOR,
+        ArtifactKind.IMAGE_GRAY,
+        ArtifactKind.MASK_BINARY,
+    )
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = list(_COMMON_PARAMS)
 
     def apply(self, image: np.ndarray, params: dict[str, Any]) -> np.ndarray:
@@ -124,6 +132,13 @@ class Morphology(BaseAlgorithm):
     )
     phase = 4
     tags = ["morphology", "structure"]
+    input_types = (
+        ArtifactKind.IMAGE_COLOR,
+        ArtifactKind.IMAGE_GRAY,
+        ArtifactKind.MASK_BINARY,
+    )
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = [
         ParameterDefinition(
             name="operation",

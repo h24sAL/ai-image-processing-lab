@@ -1,0 +1,4 @@
+# Research extras (kept in sync with requirements.txt for pycocotools).
+# Prefer: backend\.venv\Scripts\python.exe -m pip install -r requirements.txt
+-r requirements.txt
+pycocotools>=2.0.7

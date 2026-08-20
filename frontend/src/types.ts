@@ -107,6 +107,27 @@ export interface GoalObjective {
   direction: "maximize" | "minimize";
 }
 
+export type EvaluationDomain =
+  | "image_quality"
+  | "denoising"
+  | "edge"
+  | "binary_mask"
+  | "segmentation"
+  | "detection"
+  | "ocr"
+  | "vessel";
+
+export const EVALUATION_DOMAINS: EvaluationDomain[] = [
+  "image_quality",
+  "denoising",
+  "edge",
+  "binary_mask",
+  "segmentation",
+  "detection",
+  "ocr",
+  "vessel",
+];
+
 export interface GoalDefinition {
   id: string;
   name: string;
@@ -118,6 +139,7 @@ export interface GoalDefinition {
   pipeline_templates: string[][];
   schema_version?: number;
   profile?: string;
+  evaluation_domain?: EvaluationDomain | string;
   objective_aliases?: Record<string, string>;
 }
 
@@ -133,6 +155,8 @@ export interface OptimizeCandidate {
   weighted_score: number;
   is_pareto_optimal: boolean;
   error?: string | null;
+  candidate_label?: string;
+  scoring?: Record<string, unknown>;
 }
 
 export interface AIAnalysis {
@@ -350,6 +374,16 @@ export interface StudySummary {
   tags: string[];
   notes: string;
   run_count: number;
+  lock_test_results?: boolean;
+  lifecycle_state?: string;
+  profile?: string;
+  version?: number;
+  test_evaluated?: boolean;
+  evaluation_domain?: EvaluationDomain | string | null;
+  /** Optional execution hints from API / profile resolution */
+  execution_mode?: string;
+  full_resolution?: boolean;
+  processing_speed_in_score?: boolean;
 }
 
 export interface StudyDetail extends StudySummary {
@@ -361,6 +395,9 @@ export interface StudyDetail extends StudySummary {
   max_trials_per_template: number;
   preview_max_side?: number | null;
   full_res_refine: boolean;
+  evaluation_config?: Record<string, unknown>;
+  optimizer_seeds?: number[] | null;
+  split_seed?: number | null;
 }
 
 export interface RunManifest {
@@ -402,11 +439,17 @@ export interface StudyAggregateMetric {
   mean_rank?: number | null;
   mean_time_ms?: number | null;
   count: number;
+  valid_count?: number;
+  unavailable_count?: number;
+  failed_count?: number;
+  empty_gt_count?: number;
+  total_count?: number;
 }
 
 export interface StudyAggregate {
   split: string;
   metrics: Record<string, StudyAggregateMetric>;
+  coverage?: Record<string, unknown>;
 }
 
 export interface RunSummary {
@@ -417,6 +460,7 @@ export interface RunSummary {
   seed: number;
   selected_pipeline_label: string;
   record_count: number;
+  run_kind?: string;
 }
 
 export interface RunDetail extends RunSummary {
@@ -429,6 +473,42 @@ export interface RunDetail extends RunSummary {
     support: number;
     pipeline_label: string;
   }[];
+  run_kind?: string;
+  rerun_of?: string;
+  reproducibility_comparison?: Record<string, unknown>;
+  selection_basis?: Record<string, unknown>;
+  validation_matrix?: unknown[];
+}
+
+export interface StudyJobProgress {
+  completed?: number;
+  total?: number;
+  failed_count?: number;
+  elapsed_ms?: number;
+  phase?: string;
+  current_split?: string | null;
+  current_candidate?: string | null;
+  current_image?: string | null;
+  current_seed?: number | null;
+  recovery?: boolean;
+}
+
+export interface StudyJob {
+  id: string;
+  study_id: string;
+  state: string;
+  config_sha256: string;
+  progress: StudyJobProgress;
+  tentative_validation_best?: Record<string, unknown> | null;
+  run_ids: string[];
+  error?: string | null;
+  worker_count?: number;
+  heartbeat_at?: string | null;
+  updated_at?: string | null;
+  lease_owner?: string | null;
+  lease_expires_at?: string | null;
+  cancel_requested?: boolean;
+  cancel_confirmed?: boolean;
 }
 
 export interface StudyComparison {

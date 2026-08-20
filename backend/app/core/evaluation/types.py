@@ -56,8 +56,9 @@ class EvaluationResult:
     metrics: dict[str, float] = field(default_factory=dict)
     metric_details: dict[str, MetricValue] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
-    schema_version: int = 2
+    schema_version: int = 3
     context_metadata: dict[str, Any] = field(default_factory=dict)
+    scoring: dict[str, Any] = field(default_factory=dict)
 
     def add_metric(self, metric: MetricValue) -> None:
         self.metric_details[metric.id] = metric
@@ -65,6 +66,9 @@ class EvaluationResult:
             self.metrics[metric.id] = float(metric.value)
             for alias in metric.legacy_aliases:
                 self.metrics[alias] = float(metric.value)
+                # Keep alias details for v2 clients
+                if alias not in self.metric_details:
+                    self.metric_details[alias] = metric
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -75,4 +79,5 @@ class EvaluationResult:
             "notes": self.notes,
             "schema_version": self.schema_version,
             "context_metadata": self.context_metadata,
+            "scoring": self.scoring,
         }

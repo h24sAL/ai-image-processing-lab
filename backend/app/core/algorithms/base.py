@@ -9,6 +9,10 @@ from typing import Any
 import numpy as np
 from pydantic import BaseModel, Field
 
+from app.core.artifacts.kinds import ArtifactKind
+from app.core.artifacts.preview import artifact_to_preview_bgr, ndarray_for_legacy_ops
+from app.core.artifacts.types import TypedArtifact, artifact_from_ndarray
+
 
 class ParameterType(str, Enum):
     INT = "int"
@@ -43,6 +47,9 @@ class BaseAlgorithm(ABC):
     phase: int = 1
     source: str = "builtin"  # builtin | plugin | optional
     tags: list[str] = []
+    input_types: tuple[ArtifactKind, ...] = ()
+    output_type: ArtifactKind = ArtifactKind.IMAGE_COLOR
+    types_declared: bool = False
 
     def validate_params(self, params: dict[str, Any]) -> dict[str, Any]:
         """Merge defaults and validate against parameter definitions."""
@@ -93,11 +100,39 @@ class BaseAlgorithm(ABC):
             "phase": self.phase,
             "source": self.source,
             "tags": list(self.tags),
+            "input_types": [k.value for k in self.input_types],
+            "output_type": self.output_type.value,
+            "types_declared": bool(self.types_declared),
         }
 
     @abstractmethod
     def apply(self, image: np.ndarray, params: dict[str, Any]) -> np.ndarray:
-        """Apply the algorithm. Input/output are BGR or grayscale uint8 arrays."""
+        """Legacy ndarray API (BGR/gray). Prefer apply_artifact for typed outputs."""
+
+    def apply_artifact(self, artifact: TypedArtifact, params: dict[str, Any]) -> TypedArtifact:
+        """Typed path: default wraps legacy apply() into typed artifact by output_type."""
+        image = ndarray_for_legacy_ops(artifact)
+        output = self.apply(image, params)
+        kind = self.output_type
+        arr = np.asarray(output)
+        if kind in {ArtifactKind.EDGE_RESPONSE, ArtifactKind.VESSELNESS_MAP}:
+            if not np.issubdtype(arr.dtype, np.floating):
+                arr = arr.astype(np.float64)
+        elif kind == ArtifactKind.MASK_BINARY:
+            if arr.ndim == 3:
+                from app.core.image_utils import ensure_grayscale
+
+                arr = ensure_grayscale(arr)
+            uniq = set(int(v) for v in np.unique(arr).tolist()) if arr.size else set()
+            if uniq <= {0, 1}:
+                arr = np.where(arr > 0, np.uint8(255), np.uint8(0))
+            else:
+                arr = arr.astype(np.uint8, copy=False)
+        return artifact_from_ndarray(
+            arr,
+            kind=kind,
+            metadata={"algorithm_id": self.id, "legacy_apply": True},
+        )
 
 
 class AlgorithmResult(BaseModel):

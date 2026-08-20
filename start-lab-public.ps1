@@ -108,6 +108,18 @@ if (-not (Test-Path $VenvPython)) {
     Write-Error "Missing backend\.venv. Create it: cd backend; python -m venv .venv; .\.venv\Scripts\activate; pip install -r requirements.txt"
 }
 
+Write-Host "Running research dependency preflight..."
+Push-Location $Backend
+try {
+    & $VenvPython -m app.services.research_preflight
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Preflight failed. Install: $VenvPython -m pip install -r requirements.txt" -ForegroundColor Yellow
+        Write-Error "Research dependencies missing."
+    }
+} finally {
+    Pop-Location
+}
+
 $cloudflared = Find-CommandPath "cloudflared"
 $ngrok = Find-CommandPath "ngrok"
 if (-not $cloudflared -and -not $ngrok) {
@@ -165,7 +177,21 @@ Write-Host ""
 
 $uvicorn = $null
 $tunnel = $null
+$worker = $null
+$DataDir = Join-Path $Backend "data"
+$WorkerPidFile = Join-Path $DataDir "study_worker.pid"
+$ApiPidFile = Join-Path $DataDir "api.pid"
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 try {
+    Write-Host "Starting Study Job worker (independent of API lifecycle)..."
+    $worker = Start-Process -FilePath $VenvPython `
+        -ArgumentList @("-m", "app.workers.study_worker") `
+        -WorkingDirectory $Backend `
+        -PassThru `
+        -WindowStyle Minimized
+    Set-Content -Path $WorkerPidFile -Value $worker.Id -Encoding ascii
+    Write-Host "Worker PID=$($worker.Id) (survives API/tunnel exit; stop with .\stop-lab.ps1)"
+
     Write-Host "Starting uvicorn on 127.0.0.1:8000 (local only; tunnel will forward)..."
     $uvicornArgs = @(
         "-m", "uvicorn", "app.main:app",
@@ -179,6 +205,7 @@ try {
         -RedirectStandardError $UvicornErr `
         -PassThru `
         -WindowStyle Hidden
+    Set-Content -Path $ApiPidFile -Value $uvicorn.Id -Encoding ascii
 
     if (-not (Wait-ForHealth 60)) {
         Write-Host "uvicorn failed to become healthy. Logs:" -ForegroundColor Red
@@ -221,7 +248,8 @@ try {
     Write-Host "Password: $($env:AILAB_ACCESS_PASSWORD)"
     Write-Host ""
     Write-Host "Open the URL, enter the password in the unlock prompt, then use the lab."
-    Write-Host "Press Ctrl+C to stop the lab and tunnel."
+    Write-Host "Press Ctrl+C to stop the API and tunnel (worker keeps running)."
+    Write-Host "Full shutdown (API + worker): .\stop-lab.ps1"
     Write-Host ""
 
     try {
@@ -243,7 +271,7 @@ try {
     }
 }
 finally {
-    Write-Host "Shutting down..."
+    Write-Host "Shutting down API + tunnel (worker left running)..."
     foreach ($proc in @($tunnel, $uvicorn)) {
         if ($null -eq $proc) { continue }
         try {
@@ -254,5 +282,10 @@ finally {
             # ignore
         }
     }
-    Write-Host "Stopped. Tunnel link is no longer valid."
+    if (Test-Path $ApiPidFile) { Remove-Item $ApiPidFile -Force -ErrorAction SilentlyContinue }
+    # P0-5: do NOT stop Study worker on API/tunnel exit.
+    if ($worker -and -not $worker.HasExited) {
+        Write-Host "Study worker PID=$($worker.Id) still running (.\stop-lab.ps1 to stop)." -ForegroundColor Yellow
+    }
+    Write-Host "Tunnel link is no longer valid."
 }

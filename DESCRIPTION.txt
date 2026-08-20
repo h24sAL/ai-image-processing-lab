@@ -271,10 +271,22 @@ Optimize の Objective Weights で優先度を調整できます。
     使い方: 二値化・ watershed 後のゴミ除去、粒子カウント前のクリーンアップ
 
   shape_filter
-    利点: 面積・縦横比・円形度・solidity で形状条件に合う領域だけ残す
-    パラメータ: min/max area, min/max aspect ratio, min circularity, min solidity
+    利点: 8連結成分の画素面積・bbox 縦横比・円形度・solidity で領域を残す/落とす
+    パラメータ: min/max area, min/max aspect ratio, min circularity, min solidity, debug
+    定義:
+      area = connectedComponents の画素数（contourArea ではない）
+      aspect ratio = max(w,h) / max(1, min(w,h))  （常に >= 1。向きに依存しない）
     使い方: 特定形状（丸い粒子、細長い欠陥など）だけを残したいセグメンテーション後処理
     典型: grayscale → Otsu → morph_open → shape_filter → small_region_removal
+    眼底血管向け初期値（条件をほぼ無効化し、ゴミだけ落とす）:
+      Threshold=0（既に二値なら as-is）, Invert=OFF
+      Min Area=8〜20, Max Area=十分大きい値
+      Min Aspect Ratio=0, Max Aspect Ratio=100
+      Min Circularity=0, Min Solidity=0
+      Debug Log=ON でサーバログに除外内訳が出る
+    注意: 分岐した血管ネットワークの bbox は正方形に近いことが多く、
+      逆に断片化した細い線分は Max Aspect Ratio=5 程度で落ちる。
+      血管本体を残したいときは Max AR を大きくし、Min Solidity は 0 のまま。
 
 ■ 検出・モデル
   contour_detection
@@ -534,7 +546,105 @@ LAN 内共有（同一 Wi-Fi / ローカルネットワークのみ）:
 
 
 --------------------------------------------------------------------------------
-13. 一言でまとめると
+13. Research Exact Mode — 評価定義と制約（Academic Acceptance）
+--------------------------------------------------------------------------------
+
+[ evaluation_domain ]
+  Study は evaluation_domain を持つ（image_quality / denoising / edge / binary_mask /
+  segmentation / detection / ocr / vessel）。Goal 既定から解決し、metrics の解釈を束縛する。
+  detection 以外で COCO dataset AP を主指標にしない。
+
+[ Empty Ground Truth ]
+  research_exact 既定: empty_ground_truth_policy=exclude
+  Detection で GT object 数=0 のとき AP を 1.0 にしない（unavailable）。
+  FP 数・FP/image・FP/megapixel は別途記録。集約の valid_count から除外。
+
+[ Dataset-level COCOeval（正式） ]
+  研究用主指標は pycocotools.COCOeval を split 全画像に対して 1 回実行した結果。
+  画像ごとの AP 平均（in-house proxy）を COCO AP / COCO mAP と呼ばない。
+  research_exact で pycocotools が無い場合は明示的に実行不可（黙って proxy へ切替しない）。
+  compatibility のみ per-image proxy を参考値として残せる。
+
+[ Research preflight / pycocotools ]
+  起動前: start-lab*.ps1 / start-api.ps1 / start-worker.ps1 が
+    python -m app.services.research_preflight を実行。
+  API: GET /api/system/research-preflight および /api/research/dependencies
+  不足時は missing[].install_cmd（例:
+    backend\.venv\Scripts\python.exe -m pip install -r requirements.txt）を返す。
+  Study Job 作成時も ensure_pycocotools_for_research で同様に失敗し、UI に install 指示を出す。
+  公式 COCO テスト (test_coco_dataset_official.py) は pycocotools 無しで fail
+  （AI_LAB_RESEARCH_ACCEPTANCE=0 のときのみ skip）。
+
+[ API / Worker 分離（P0-5） ]
+  API（uvicorn）と Study Worker は独立プロセス。
+    .\start-api.ps1          … API のみ
+    .\start-worker.ps1       … worker のみ（python -m app.workers.study_worker）
+    .\start-lab.ps1          … 両方起動（API 終了でも worker は殺さない）
+    .\stop-lab.ps1           … api.pid / study_worker.pid を見て両方停止
+  PID: backend/data/api.pid , backend/data/study_worker.pid
+  research_exact の POST /api/studies/{id}/run（同期）は 409 で無効。
+  Manifest Verification も research_exact では Job enqueue（rerun_from_manifest）を使う。
+  realtime プロファイルは互換のため同期 run を残せる。
+
+[ Study Jobs / lease fencing ]
+  メタデータは SQLite WAL（backend/data/study_jobs.sqlite3）。
+  API は Job を QUEUED 登録するだけ。計算は独立 worker。
+  同時実行は常に 1（再現性優先）。
+  lease_owner + lease_token + lease_expires_at + heartbeat で所有権をフェンス。
+  claim 時に UUID lease_token を発行し、worker の update/checkpoint は token 一致が必須。
+  stale lease は期限切れ後に別 worker が再 claim 可能。
+  CANCELLED は Worker が trial 境界で停止確認した後に確定する。
+  COMPLETED / FAILED / PAUSED / CANCELLED では lease_owner / lease_token /
+  lease_expires_at をクリアする。
+  起動時: start-lab.ps1 / start-worker.ps1 は live な study_worker を再利用し、
+  二重起動しない（PID file + command line 照合）。stop-lab.ps1 も照合一致時のみ停止。
+  API: GET /api/system/worker-status
+
+[ Atomic Research Result Publication ]
+  Primary / verification の Run・Study 反映は PREPARED → PUBLISHED の二相プロトコル。
+  run_key = sha256(study_id | study_version | job_id | seed | run_kind | manifest_sha256)。
+  同一 run_key は RunStore で高々 1 件（create_if_absent）。
+  流れ:
+    1) content-addressed payload を artifacts に書く
+    2) publications 行を PREPARED にする（lease fence）
+    3) 再度 lease 確認後に Run 作成 / Study seal または verification append
+    4) publications を PUBLISHED にする
+  stale lease_token での publish / update は LeaseLostError（Run/Study を書き換えない）。
+  crash 後は別 worker が claim し、PREPARED を再開するか PUBLISHED を再利用する。
+  verification は seal せず primary を置換しない（verification_run_ids のみ追加）。
+  テスト用 failpoint:
+    after_artifact | after_prepared | after_run | after_seal | before_completed
+
+[ Group bootstrap ]
+  raw_records に group_id を保存する。
+  group_id がある split では bootstrap の再標本化単位は group（同一 patient の画像は分離しない）。
+  group_id が無い場合は image 単位。
+  集約結果の ci_unit は実際の単位（"group" / "image"）を保存する。
+  「or groups when present」という説明だけで済ませず、実装と ci_unit を一致させる。
+
+[ FP diagnostics（detection empty-GT） ]
+  detection_eval に empty_gt / image_width / image_height / megapixels /
+  prediction_count / false_positive_count を保存。
+  Stats は empty-GT 画像を分母に:
+    fp_per_empty_gt_image / fp_per_megapixel_on_empty_gt /
+    fraction_empty_gt_images_with_fp / n_empty_gt_images
+  Prediction 0 件の empty-GT 画像も分母に含める。全画像 n_images と混同しない。
+
+[ COCO ignore vs iscrowd ]
+  ignore と iscrowd は同義ではない。COCO annotation に別フィールドとして保存する。
+  ignore=True を iscrowd=1 へ暗黙変換しない。
+
+[ Determinism audit ]
+  同一マシン・同一環境内の確認のみ。OS/CPU/OpenCV 間の bit-identical は保証しない。
+
+[ Segmentation 集約 ]
+  micro = Dataset 全体の TP/FP/FN/TN 合算
+  macro = 画像ごとの指標平均（unavailable を 0 として混入しない）
+  CI は image / group 単位 bootstrap（pixel 再標本化しない）
+
+
+--------------------------------------------------------------------------------
+14. 一言でまとめると
 --------------------------------------------------------------------------------
 
 このアプリは、画像処理の「勘」を実験ログと定量スコアに変えるための Lab です。
@@ -543,5 +653,5 @@ Random で広く当て、Bayesian で絞り、Manual で確かめ、Experiments 
 
 
 ================================================================================
-文書バージョン: Evaluation v2 / Studies / Green Channel・Shape Filter 追加時点
+文書バージョン: Research Acceptance P0/P1 — atomic publication / lease fencing / single worker / API-Worker
 ================================================================================

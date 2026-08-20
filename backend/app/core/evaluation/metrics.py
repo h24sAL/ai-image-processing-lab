@@ -46,7 +46,13 @@ class EvaluationEngine:
                 for ref_name in definition.required_references
                 if (
                     (value := getattr(context, ref_name, None)) is None
-                    or (isinstance(value, list) and len(value) == 0)
+                    or (
+                        # Empty bbox list is a valid empty-GT case; policy decides scoring.
+                        # Only treat None as missing for bbox_ground_truth.
+                        isinstance(value, list)
+                        and len(value) == 0
+                        and ref_name != "bbox_ground_truth"
+                    )
                 )
             ]
             if missing:

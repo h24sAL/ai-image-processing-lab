@@ -23,7 +23,9 @@ from app.api.routes import (
     runs,
     studies,
     study_exports,
+    study_jobs,
     study_stats,
+    system,
     vision,
 )
 from app.core.access_auth import AccessPasswordMiddleware, auth_required
@@ -67,6 +69,7 @@ app.include_router(optimize.router, prefix="/api")
 app.include_router(experiments.router, prefix="/api")
 app.include_router(datasets.router, prefix="/api")
 app.include_router(studies.router, prefix="/api")
+app.include_router(study_jobs.router, prefix="/api")
 app.include_router(runs.router, prefix="/api")
 app.include_router(study_stats.router, prefix="/api")
 app.include_router(study_exports.router, prefix="/api")
@@ -75,6 +78,7 @@ app.include_router(plugins.router, prefix="/api")
 app.include_router(vision.router, prefix="/api")
 app.include_router(ground_truth.router, prefix="/api")
 app.include_router(models.router, prefix="/api")
+app.include_router(system.router, prefix="/api")
 
 
 @app.get("/api/health")
@@ -86,6 +90,14 @@ def health() -> dict:
         "lab_features": "common",
         "auth_required": auth_required(),
     }
+
+
+@app.get("/api/research/dependencies")
+def research_dependencies() -> dict:
+    """Alias for GET /api/system/research-preflight (research_exact stack)."""
+    from app.services.research_preflight import check_research_dependencies
+
+    return check_research_dependencies()
 
 
 # After API routers: serve frontend/dist (SPA) when present.

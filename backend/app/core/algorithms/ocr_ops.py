@@ -9,6 +9,7 @@ import numpy as np
 
 from app.core.algorithms.base import BaseAlgorithm, ParameterDefinition, ParameterType
 from app.core.algorithms.registry import register_algorithm
+from app.core.artifacts.kinds import ArtifactKind
 from app.core.image_utils import ensure_grayscale, to_bgr
 
 
@@ -20,6 +21,10 @@ class OCRBinarize(BaseAlgorithm):
     description = "Document-oriented adaptive/Otsu binarization for OCR pipelines."
     phase = 4
     tags = ["ocr", "binarize"]
+    # Legacy apply returns BGR via to_bgr(binary), so output stays IMAGE_COLOR.
+    input_types = (ArtifactKind.IMAGE_COLOR, ArtifactKind.IMAGE_GRAY)
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = [
         ParameterDefinition(
             name="method",
@@ -82,6 +87,9 @@ class TextRegionHighlight(BaseAlgorithm):
     description = "Highlight likely text-like regions using MSER/contour heuristics."
     phase = 4
     tags = ["ocr", "text-region"]
+    input_types = (ArtifactKind.IMAGE_COLOR, ArtifactKind.IMAGE_GRAY)
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = [
         ParameterDefinition(
             name="min_area",

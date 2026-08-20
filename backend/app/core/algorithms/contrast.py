@@ -9,6 +9,7 @@ import numpy as np
 
 from app.core.algorithms.base import BaseAlgorithm, ParameterDefinition, ParameterType
 from app.core.algorithms.registry import register_algorithm
+from app.core.artifacts.kinds import ArtifactKind
 from app.core.image_utils import ensure_grayscale, to_bgr
 
 
@@ -23,6 +24,9 @@ class HistogramEqualization(BaseAlgorithm):
     )
     phase = 4
     tags = ["histogram", "equalization", "contrast"]
+    input_types = (ArtifactKind.IMAGE_COLOR, ArtifactKind.IMAGE_GRAY)
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = [
         ParameterDefinition(
             name="mode",
@@ -57,6 +61,9 @@ class CLAHE(BaseAlgorithm):
         "Contrast Limited Adaptive Histogram Equalization "
         "(局所諧調補正。グローバル平坦化よりノイズ増幅を抑えやすい)."
     )
+    input_types = (ArtifactKind.IMAGE_COLOR, ArtifactKind.IMAGE_GRAY)
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = [
         ParameterDefinition(
             name="clip_limit",

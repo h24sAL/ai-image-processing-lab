@@ -32,13 +32,19 @@ Thumbs.db
 .env.*
 !.env.example
 
-# Local experiment history / assets / models
+# Local experiment history / assets / models / durable jobs
 backend/data/experiments/
 backend/data/assets/
 backend/data/runs/
 backend/data/studies/
 backend/data/datasets/
 backend/data/_bench/
+backend/data/study_jobs/
+backend/data/*.sqlite3
+backend/data/*.sqlite3-*
+backend/data/*.pid
+backend/data/determinism_audit*.json
+backend/data/determinism_audit*.txt
 backend/models/manifest.json
 backend/models/*.onnx
 

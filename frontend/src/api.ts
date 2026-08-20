@@ -21,6 +21,7 @@ import type {
   SplitPreview,
   StudyComparison,
   StudyDetail,
+  StudyJob,
   StudySummary,
 } from "./types";
 
@@ -64,12 +65,34 @@ function authHeaders(): Record<string, string> {
 }
 
 async function parseError(response: Response): Promise<never> {
-  let detail = response.statusText;
+  let detail: unknown = response.statusText;
   try {
     const body = await response.json();
     detail = body.detail ?? JSON.stringify(body);
   } catch {
     // ignore
+  }
+  if (
+    detail &&
+    typeof detail === "object" &&
+    !Array.isArray(detail) &&
+    (detail as { type?: string }).type === "ResearchDependencyError"
+  ) {
+    const d = detail as {
+      message?: string;
+      install_cmd?: string;
+      missing?: Array<{ name?: string; install_cmd?: string }>;
+    };
+    const missingNames = (d.missing ?? [])
+      .map((m) => m.name)
+      .filter(Boolean)
+      .join(", ");
+    const parts = [
+      d.message || "Research dependency missing",
+      missingNames ? `Missing packages: ${missingNames}` : null,
+      d.install_cmd ? `Install: ${d.install_cmd}` : null,
+    ].filter(Boolean);
+    throw new Error(parts.join("\n"));
   }
   throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
 }
@@ -548,6 +571,9 @@ export async function createStudy(payload: {
   full_res_refine?: boolean;
   notes?: string;
   tags?: string[];
+  profile?: string;
+  evaluation_domain?: string;
+  evaluation_config?: Record<string, unknown>;
 }): Promise<StudyDetail> {
   const res = await apiFetch(`${API_BASE}/studies`, {
     method: "POST",
@@ -564,11 +590,156 @@ export async function fetchStudy(id: string): Promise<StudyDetail> {
   return res.json();
 }
 
-export async function runStudy(id: string): Promise<RunDetail[]> {
+export async function patchStudy(
+  id: string,
+  patch: {
+    name?: string;
+    notes?: string;
+    tags?: string[];
+    weights?: Record<string, number>;
+    metrics?: string[];
+    strategy?: string;
+    max_candidates?: number;
+    max_trials_per_template?: number;
+    evaluation_config?: Record<string, unknown>;
+    evaluation_domain?: string;
+    profile?: string;
+    preview_max_side?: number | null;
+    split_policy?: SplitPolicy;
+    seeds?: number[];
+    status?: string;
+  },
+): Promise<StudyDetail> {
+  const res = await apiFetch(`${API_BASE}/studies/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function createStudyVersion(id: string): Promise<StudyDetail> {
+  const res = await apiFetch(`${API_BASE}/studies/${id}/new-version`, {
+    method: "POST",
+  });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+/** Sync study execution (fallback). Prefer createStudyJob for long runs. */
+export async function runStudy(
+  id: string,
+  options?: { rerun_from_manifest?: string | null },
+): Promise<RunDetail[]> {
   const res = await apiFetch(`${API_BASE}/studies/${id}/run`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({}),
+    body: JSON.stringify({
+      rerun_from_manifest: options?.rerun_from_manifest ?? null,
+    }),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function runStudyManifestVerification(
+  id: string,
+  manifestRunId: string,
+): Promise<RunDetail[]> {
+  return runStudy(id, { rerun_from_manifest: manifestRunId });
+}
+
+/** Enqueue durable study job (primary or verification). Prefer this over sync run. */
+export async function createStudyJob(
+  id: string,
+  options?: { rerun_from_manifest?: string | null },
+): Promise<StudyJob> {
+  const res = await apiFetch(`${API_BASE}/studies/${id}/jobs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      rerun_from_manifest: options?.rerun_from_manifest ?? null,
+    }),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function fetchResearchPreflight(): Promise<{
+  ok: boolean;
+  missing: Array<{ name: string; import_name: string; install_cmd: string }>;
+  warnings: string[];
+  install_cmd?: string;
+}> {
+  const res = await apiFetch(`${API_BASE}/system/research-preflight`);
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export type WorkerStatus = {
+  running: boolean;
+  pid: number | null;
+  pid_file: string;
+  pid_file_exists?: boolean;
+  process_alive?: boolean;
+  command_matches: boolean;
+  command_line?: string | null;
+  heartbeat_hint?: {
+    job_id?: string;
+    study_id?: string;
+    state?: string;
+    lease_owner?: string | null;
+    heartbeat_at?: string | null;
+    lease_expires_at?: string | null;
+  } | null;
+};
+
+export async function fetchWorkerStatus(): Promise<WorkerStatus> {
+  const res = await apiFetch(`${API_BASE}/system/worker-status`);
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function fetchStudyJob(studyId: string, jobId: string): Promise<StudyJob> {
+  const res = await apiFetch(`${API_BASE}/studies/${studyId}/jobs/${jobId}`);
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function listStudyJobs(studyId: string): Promise<StudyJob[]> {
+  const res = await apiFetch(`${API_BASE}/studies/${studyId}/jobs`);
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function pauseStudyJob(studyId: string, jobId: string): Promise<StudyJob> {
+  const res = await apiFetch(`${API_BASE}/studies/${studyId}/jobs/${jobId}/pause`, {
+    method: "POST",
+  });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function resumeStudyJob(
+  studyId: string,
+  jobId: string,
+  expectedConfigSha256?: string | null,
+): Promise<StudyJob> {
+  const res = await apiFetch(`${API_BASE}/studies/${studyId}/jobs/${jobId}/resume`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      expected_config_sha256: expectedConfigSha256 ?? null,
+    }),
+  });
+  if (!res.ok) await parseError(res);
+  return res.json();
+}
+
+export async function cancelStudyJob(studyId: string, jobId: string): Promise<StudyJob> {
+  const res = await apiFetch(`${API_BASE}/studies/${studyId}/jobs/${jobId}/cancel`, {
+    method: "POST",
   });
   if (!res.ok) await parseError(res);
   return res.json();

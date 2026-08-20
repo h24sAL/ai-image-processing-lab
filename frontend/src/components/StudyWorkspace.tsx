@@ -8,6 +8,7 @@ import type {
   SplitPreview,
   StudyComparison,
   StudyDetail,
+  StudyJob,
   StudySummary,
 } from "../types";
 import { DatasetManager } from "./DatasetManager";
@@ -32,15 +33,19 @@ interface Props {
   runs: RunSummary[];
   selectedRun: RunDetail | null;
   latestRuns: RunDetail[];
+  activeJob: StudyJob | null;
   splitPolicy: SplitPolicy;
   splitPreview: SplitPreview | null;
   goalId: string;
   strategy: "grid" | "random" | "bayesian";
+  profile: string;
+  evaluationDomain: string;
   maxTrials: number;
   comparisonLeftId: string;
   comparisonRightId: string;
   comparisons: StudyComparison[];
   busy: boolean;
+  dependencyError?: string | null;
   onDatasetDraftNameChange: (value: string) => void;
   onDatasetDraftDescriptionChange: (value: string) => void;
   onSelectDataset: (id: string) => void;
@@ -50,11 +55,18 @@ interface Props {
   onPreviewSplit: () => void;
   onGoalChange: (value: string) => void;
   onStrategyChange: (value: "grid" | "random" | "bayesian") => void;
+  onProfileChange: (value: string) => void;
+  onEvaluationDomainChange: (value: string) => void;
   onMaxTrialsChange: (value: number) => void;
   onCreateStudy: () => void;
   onRefreshStudies: () => void;
   onSelectStudy: (id: string) => void;
-  onRunStudy: () => void;
+  onStartJob: () => void;
+  onPauseJob: () => void;
+  onResumeJob: () => void;
+  onCancelJob: () => void;
+  onCreateStudyVersion: () => void;
+  onVerifyManifest: (manifestRunId: string) => void;
   onSelectRun: (id: string) => void;
   onComparisonLeftChange: (value: string) => void;
   onComparisonRightChange: (value: string) => void;
@@ -91,15 +103,32 @@ export function StudyWorkspace(props: Props) {
           selectedDatasetId={props.selectedDataset?.id ?? ""}
           goalId={props.goalId}
           strategy={props.strategy}
+          profile={props.profile}
+          evaluationDomain={props.evaluationDomain}
           splitPolicy={props.splitPolicy}
           maxTrials={props.maxTrials}
           busy={props.busy}
           onGoalChange={props.onGoalChange}
           onStrategyChange={props.onStrategyChange}
+          onProfileChange={props.onProfileChange}
+          onEvaluationDomainChange={props.onEvaluationDomainChange}
           onMaxTrialsChange={props.onMaxTrialsChange}
           onCreate={props.onCreateStudy}
         />
-        <StudyRunner study={props.selectedStudy} latestRuns={props.latestRuns} busy={props.busy} onRun={props.onRunStudy} />
+        <StudyRunner
+          study={props.selectedStudy}
+          latestRuns={props.latestRuns}
+          splitPreview={props.splitPreview}
+          activeJob={props.activeJob}
+          busy={props.busy}
+          dependencyError={props.dependencyError}
+          onStartJob={props.onStartJob}
+          onPauseJob={props.onPauseJob}
+          onResumeJob={props.onResumeJob}
+          onCancelJob={props.onCancelJob}
+          onCreateStudyVersion={props.onCreateStudyVersion}
+          onVerifyManifest={props.onVerifyManifest}
+        />
         <RawExportPanel runId={props.selectedRun?.id ?? null} busy={props.busy} onExport={props.onExportRun} />
       </div>
       <div className="optimize-results">

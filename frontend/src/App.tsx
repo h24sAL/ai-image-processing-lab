@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   analyzeImage,
   bootstrapModels,
+  cancelStudyJob,
   clearAccessPassword,
   compareStudyRuns,
   comparePipelines,
   createDataset,
   createStudy,
+  createStudyJob,
+  createStudyVersion,
   deleteExperiment,
   diffExperiments,
   exportExperiment,
@@ -18,6 +21,7 @@ import {
   fetchHistoryDashboard,
   fetchRun,
   fetchStudy,
+  fetchStudyJob,
   fileToBase64,
   getAccessPassword,
   getExperiment,
@@ -28,10 +32,12 @@ import {
   listStudies,
   parseGoalText,
   patchExperiment,
+  pauseStudyJob,
   previewDatasetSplit,
+  resumeStudyJob,
   runOptimizationStream,
   runPipeline,
-  runStudy,
+  runStudyManifestVerification,
   setAccessPassword,
   uploadImage,
 } from "./api";
@@ -73,6 +79,7 @@ import type {
   SplitPreview,
   StudyComparison,
   StudyDetail,
+  StudyJob,
   StudySummary,
 } from "./types";
 import { createStep } from "./utils/pipeline";
@@ -136,6 +143,10 @@ export default function App() {
   const [studyComparisons, setStudyComparisons] = useState<StudyComparison[]>([]);
   const [comparisonLeftRunId, setComparisonLeftRunId] = useState("");
   const [comparisonRightRunId, setComparisonRightRunId] = useState("");
+  const [studyProfile, setStudyProfile] = useState("research_exact");
+  const [evaluationDomain, setEvaluationDomain] = useState("edge");
+  const [activeStudyJob, setActiveStudyJob] = useState<StudyJob | null>(null);
+  const studyJobPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [previewMaxSide, setPreviewMaxSide] = useState(512);
   const [fullResRefine, setFullResRefine] = useState(true);
   const [groundTruthMask, setGroundTruthMask] = useState<string | null>(null);
@@ -149,6 +160,15 @@ export default function App() {
   const [guideDismissed, setGuideDismissed] = useState(
     () => localStorage.getItem("ailab-guide-dismissed") === "1",
   );
+
+  useEffect(() => {
+    return () => {
+      if (studyJobPollRef.current) {
+        clearInterval(studyJobPollRef.current);
+        studyJobPollRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -234,7 +254,12 @@ export default function App() {
   function handleGoalChange(nextId: string) {
     setGoalId(nextId);
     const goal = goals.find((g) => g.id === nextId);
-    if (goal) setWeights({ ...goal.default_weights });
+    if (goal) {
+      setWeights({ ...goal.default_weights });
+      if (goal.evaluation_domain) {
+        setEvaluationDomain(String(goal.evaluation_domain));
+      }
+    }
   }
 
   function handleWeightChange(key: string, value: number) {
@@ -586,6 +611,7 @@ export default function App() {
     setBusy(true);
     setError(null);
     try {
+      const isExact = studyProfile === "research_exact";
       const detail = await createStudy({
         name: `${selectedDataset.name}-${goalId}`,
         dataset_id: selectedDataset.id,
@@ -597,10 +623,14 @@ export default function App() {
         split_policy: studySplitPolicy,
         max_candidates: 4,
         max_trials_per_template: maxTrials,
-        preview_max_side: previewMaxSide,
+        preview_max_side: isExact ? null : previewMaxSide,
         full_res_refine: fullResRefine,
+        profile: studyProfile,
+        evaluation_domain: evaluationDomain,
       });
       setSelectedStudy(detail);
+      setStudyProfile(detail.profile ?? studyProfile);
+      if (detail.evaluation_domain) setEvaluationDomain(String(detail.evaluation_domain));
       await refreshStudies();
       await refreshRuns(detail.id);
     } catch (err) {
@@ -616,6 +646,9 @@ export default function App() {
     try {
       const detail = await fetchStudy(id);
       setSelectedStudy(detail);
+      if (detail.profile) setStudyProfile(detail.profile);
+      if (detail.evaluation_domain) setEvaluationDomain(String(detail.evaluation_domain));
+      setActiveStudyJob(null);
       await refreshRuns(id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -624,7 +657,114 @@ export default function App() {
     }
   }
 
-  async function handleRunStudy() {
+  function clearStudyJobPoll() {
+    if (studyJobPollRef.current) {
+      clearInterval(studyJobPollRef.current);
+      studyJobPollRef.current = null;
+    }
+  }
+
+  async function finishStudyJob(studyId: string, job: StudyJob) {
+    clearStudyJobPoll();
+    setActiveStudyJob(job);
+    const runIds = job.run_ids ?? [];
+    if (runIds.length) {
+      const details: RunDetail[] = [];
+      for (const runId of runIds) {
+        try {
+          details.push(await fetchRun(runId));
+        } catch {
+          // ignore individual fetch failures
+        }
+      }
+      setLatestStudyRuns(details);
+      if (details[0]) {
+        setSelectedRun(details[0]);
+        setComparisonLeftRunId(details[0].id);
+        setComparisonRightRunId(details[1]?.id ?? "");
+      }
+    }
+    const refreshed = await fetchStudy(studyId);
+    setSelectedStudy(refreshed);
+    await refreshStudies();
+    await refreshRuns(studyId);
+  }
+
+  async function handleStartJob() {
+    if (!selectedStudy) {
+      setError("先に Study を選択してください。");
+      return;
+    }
+    const studyId = selectedStudy.id;
+    setBusy(true);
+    setError(null);
+    clearStudyJobPoll();
+    try {
+      const job = await createStudyJob(studyId);
+      setActiveStudyJob(job);
+      const terminal = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+      studyJobPollRef.current = setInterval(() => {
+        void (async () => {
+          try {
+            const next = await fetchStudyJob(studyId, job.id);
+            setActiveStudyJob(next);
+            if (terminal.has(next.state)) {
+              await finishStudyJob(studyId, next);
+              setBusy(false);
+              if (next.state === "FAILED") {
+                setError(next.error || "Study job failed");
+              }
+            }
+          } catch (err) {
+            clearStudyJobPoll();
+            setBusy(false);
+            setError(err instanceof Error ? err.message : String(err));
+          }
+        })();
+      }, 1000);
+    } catch (err) {
+      setBusy(false);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handlePauseJob() {
+    if (!selectedStudy || !activeStudyJob) return;
+    try {
+      const job = await pauseStudyJob(selectedStudy.id, activeStudyJob.id);
+      setActiveStudyJob(job);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleResumeJob() {
+    if (!selectedStudy || !activeStudyJob) return;
+    try {
+      const job = await resumeStudyJob(
+        selectedStudy.id,
+        activeStudyJob.id,
+        activeStudyJob.config_sha256,
+      );
+      setActiveStudyJob(job);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleCancelJob() {
+    if (!selectedStudy || !activeStudyJob) return;
+    try {
+      const job = await cancelStudyJob(selectedStudy.id, activeStudyJob.id);
+      setActiveStudyJob(job);
+      clearStudyJobPoll();
+      setBusy(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleCreateStudyVersion() {
     if (!selectedStudy) {
       setError("先に Study を選択してください。");
       return;
@@ -632,19 +772,68 @@ export default function App() {
     setBusy(true);
     setError(null);
     try {
-      const runList = await runStudy(selectedStudy.id);
-      setLatestStudyRuns(runList);
-      if (runList[0]) {
-        setSelectedRun(runList[0]);
-        setComparisonLeftRunId(runList[0].id);
-        setComparisonRightRunId(runList[1]?.id ?? "");
-      }
+      const detail = await createStudyVersion(selectedStudy.id);
+      setSelectedStudy(detail);
+      if (detail.profile) setStudyProfile(detail.profile);
+      setActiveStudyJob(null);
+      setLatestStudyRuns([]);
       await refreshStudies();
-      await refreshRuns(selectedStudy.id);
+      await refreshRuns(detail.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleVerifyManifest(manifestRunId: string) {
+    if (!selectedStudy) {
+      setError("先に Study を選択してください。");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    clearStudyJobPoll();
+    try {
+      const profile = selectedStudy.profile ?? "research_exact";
+      // research_exact: verification must be a durable job (sync /run is disabled).
+      if (profile === "research_exact" || !profile) {
+        const studyId = selectedStudy.id;
+        const job = await createStudyJob(studyId, { rerun_from_manifest: manifestRunId });
+        setActiveStudyJob(job);
+        const terminal = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+        studyJobPollRef.current = setInterval(() => {
+          void (async () => {
+            try {
+              const next = await fetchStudyJob(studyId, job.id);
+              setActiveStudyJob(next);
+              if (terminal.has(next.state)) {
+                await finishStudyJob(studyId, next);
+                setBusy(false);
+                if (next.state === "FAILED") {
+                  setError(next.error || "Verification job failed");
+                }
+              }
+            } catch (err) {
+              clearStudyJobPoll();
+              setBusy(false);
+              setError(err instanceof Error ? err.message : String(err));
+            }
+          })();
+        }, 1000);
+        return;
+      }
+      const runList = await runStudyManifestVerification(selectedStudy.id, manifestRunId);
+      setLatestStudyRuns(runList);
+      if (runList[0]) {
+        setSelectedRun(runList[0]);
+      }
+      await refreshStudies();
+      await refreshRuns(selectedStudy.id);
+      setBusy(false);
+    } catch (err) {
+      setBusy(false);
+      setError(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -1048,15 +1237,27 @@ export default function App() {
           runs={runs}
           selectedRun={selectedRun}
           latestRuns={latestStudyRuns}
+          activeJob={activeStudyJob}
           splitPolicy={studySplitPolicy}
           splitPreview={splitPreview}
           goalId={goalId}
           strategy={strategy}
+          profile={studyProfile}
+          evaluationDomain={evaluationDomain}
           maxTrials={maxTrials}
           comparisonLeftId={comparisonLeftRunId}
           comparisonRightId={comparisonRightRunId}
           comparisons={studyComparisons}
           busy={busy}
+          dependencyError={
+            error &&
+            (error.includes("pycocotools") ||
+              error.includes("ResearchDependency") ||
+              error.includes("Install:") ||
+              error.includes("research_exact detection"))
+              ? error
+              : null
+          }
           onDatasetDraftNameChange={setDatasetDraftName}
           onDatasetDraftDescriptionChange={setDatasetDraftDescription}
           onSelectDataset={handleSelectDataset}
@@ -1066,11 +1267,18 @@ export default function App() {
           onPreviewSplit={handlePreviewSplit}
           onGoalChange={handleGoalChange}
           onStrategyChange={setStrategy}
+          onProfileChange={setStudyProfile}
+          onEvaluationDomainChange={setEvaluationDomain}
           onMaxTrialsChange={setMaxTrials}
           onCreateStudy={handleCreateStudy}
           onRefreshStudies={() => refreshStudies().catch((err: Error) => setError(err.message))}
           onSelectStudy={handleSelectStudy}
-          onRunStudy={handleRunStudy}
+          onStartJob={handleStartJob}
+          onPauseJob={handlePauseJob}
+          onResumeJob={handleResumeJob}
+          onCancelJob={handleCancelJob}
+          onCreateStudyVersion={handleCreateStudyVersion}
+          onVerifyManifest={handleVerifyManifest}
           onSelectRun={handleSelectRun}
           onComparisonLeftChange={setComparisonLeftRunId}
           onComparisonRightChange={setComparisonRightRunId}

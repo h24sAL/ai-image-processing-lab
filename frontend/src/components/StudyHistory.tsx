@@ -1,4 +1,5 @@
 import type { StudyDetail, StudySummary } from "../types";
+import { lifecycleLabel } from "../utils/studyLifecycle";
 
 interface Props {
   items: StudySummary[];
@@ -27,8 +28,14 @@ export function StudyHistory({ items, selected, busy, onRefresh, onSelect }: Pro
               onClick={() => onSelect(item.id)}
             >
               <strong>{item.name}</strong>
+              {item.lifecycle_state && (
+                <span className="lifecycle-badge lifecycle-badge--inline">
+                  {lifecycleLabel(item.lifecycle_state)}
+                </span>
+              )}
               <span className="muted mono">
                 {item.goal_id} · {item.strategy} · runs {item.run_count}
+                {item.profile ? ` · ${item.profile}` : ""}
               </span>
             </button>
           </li>

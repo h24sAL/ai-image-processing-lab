@@ -68,7 +68,7 @@ def test_list_algorithms_includes_phase1() -> None:
     response = client.get("/api/algorithms")
     assert response.status_code == 200
     ids = {item["id"] for item in response.json()}
-    assert {"grayscale", "gaussian", "median", "canny", "otsu", "clahe"} <= ids
+    assert {"grayscale", "gaussian", "median", "canny", "otsu", "threshold", "clahe"} <= ids
 
 
 def test_run_pipeline() -> None:
@@ -92,7 +92,7 @@ def test_run_pipeline() -> None:
     body = response.json()
     assert body["output_base64"]
     assert body["evaluation"]["metric_details"]["ssim"]["status"] == "unavailable"
-    assert body["evaluation"]["schema_version"] == 2
+    assert body["evaluation"]["schema_version"] == 3
     assert len(body["steps"]) == 2
 
 

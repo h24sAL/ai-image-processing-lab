@@ -9,6 +9,9 @@ import numpy as np
 
 from app.core.algorithms.base import BaseAlgorithm, ParameterDefinition, ParameterType
 from app.core.algorithms.registry import register_algorithm
+from app.core.artifacts.kinds import ArtifactKind
+from app.core.artifacts.preview import artifact_to_preview_bgr, ndarray_for_legacy_ops
+from app.core.artifacts.types import TypedArtifact, artifact_from_ndarray
 from app.core.image_utils import ensure_grayscale, ensure_uint8, to_bgr
 
 
@@ -25,6 +28,13 @@ class FrangiVessel(BaseAlgorithm):
     )
     phase = 4
     tags = ["vessel", "frangi", "medical"]
+    input_types = (
+        ArtifactKind.IMAGE_COLOR,
+        ArtifactKind.IMAGE_GRAY,
+        ArtifactKind.VESSELNESS_MAP,
+    )
+    output_type = ArtifactKind.VESSELNESS_MAP
+    types_declared = True
     parameters = [
         ParameterDefinition(
             name="scale_min",
@@ -92,7 +102,7 @@ class FrangiVessel(BaseAlgorithm):
         ),
     ]
 
-    def apply(self, image: np.ndarray, params: dict[str, Any]) -> np.ndarray:
+    def _compute_vesselness(self, image: np.ndarray, params: dict[str, Any]) -> np.ndarray:
         from skimage.filters import frangi
 
         scale_min = float(params["scale_min"])
@@ -108,7 +118,6 @@ class FrangiVessel(BaseAlgorithm):
         if bool(params["invert"]):
             gray = cv2.bitwise_not(gray)
 
-        # Frangi expects float image; black=background after invert for dark vessels.
         img = gray.astype(np.float64) / 255.0
         vessel = frangi(
             img,
@@ -121,8 +130,24 @@ class FrangiVessel(BaseAlgorithm):
         vmax = float(vessel.max()) if vessel.size else 0.0
         if vmax > 1e-12:
             vessel = vessel / vmax
-        out = ensure_uint8(vessel)
-        return to_bgr(out)
+        return vessel
+
+    def apply(self, image: np.ndarray, params: dict[str, Any]) -> np.ndarray:
+        """Legacy API: uint8 preview only (evaluation must use apply_artifact)."""
+        vessel = self._compute_vesselness(image, params)
+        return to_bgr(ensure_uint8(vessel))
+
+    def apply_artifact(self, artifact: TypedArtifact, params: dict[str, Any]) -> TypedArtifact:
+        image = ndarray_for_legacy_ops(artifact)
+        if image.dtype != np.uint8:
+            image = ensure_uint8(image) if image.ndim == 2 else ensure_uint8(to_bgr(image))
+        vessel = self._compute_vesselness(image, params)
+        return artifact_from_ndarray(
+            vessel,
+            kind=ArtifactKind.VESSELNESS_MAP,
+            color_space="vesselness",
+            metadata={"algorithm_id": self.id, "normalized": True},
+        )
 
     @staticmethod
     def _select_channel(image: np.ndarray, channel: str) -> np.ndarray:
@@ -152,6 +177,9 @@ class VesselEnhance(BaseAlgorithm):
     )
     phase = 4
     tags = ["vessel", "tophat", "medical"]
+    input_types = (ArtifactKind.IMAGE_COLOR, ArtifactKind.IMAGE_GRAY)
+    output_type = ArtifactKind.IMAGE_COLOR
+    types_declared = True
     parameters = [
         ParameterDefinition(
             name="kernel_size",

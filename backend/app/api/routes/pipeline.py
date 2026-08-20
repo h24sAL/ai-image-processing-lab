@@ -82,6 +82,7 @@ def run_pipeline(request: PipelineRunRequest) -> PipelineRunResponse:
                 source_image=image,
                 processed_image=result.output_image,
                 processing_time_ms=result.total_elapsed_ms,
+                processed_artifact=result.output_artifact,
             )
         )
         evaluation = EvaluationSchema(
@@ -98,6 +99,8 @@ def run_pipeline(request: PipelineRunRequest) -> PipelineRunResponse:
         steps=_serialize_steps(result),
         intermediate_base64=intermediates,
         evaluation=evaluation,
+        schema_version=3,
+        output_artifact=result.output_artifact.to_metadata_dict(),
     )
 
 

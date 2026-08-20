@@ -21,6 +21,7 @@ from app.core.optimization.goals import GoalDefinition, get_goal
 from app.core.optimization.pareto import pareto_front_indices
 from app.core.optimization.progress import ProgressCallback, ProgressEvent
 from app.core.optimization.scoring import (
+    build_score_bundle,
     maximize_mask,
     normalize_weights,
     objective_scores,
@@ -48,6 +49,9 @@ class CandidateRecord:
     error: str | None = None
     searched_at_preview: bool = False
     refined_full_res: bool = False
+    candidate_label: str = "Heuristic Candidate"
+    scoring: dict[str, Any] = field(default_factory=dict)
+    output_artifact_meta: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -66,6 +70,7 @@ class OptimizationResult:
     search_backend: str = "precomputed"
     total_budget: int = 0
     elapsed_ms: float = 0.0
+    selection_mode: str = "heuristic"
 
 
 class OptimizationEngine:
@@ -435,6 +440,7 @@ class OptimizationEngine:
                 bbox_ground_truth=ground_truth_boxes or None,
                 goal_id=goal.id,
                 processing_time_ms=result.total_elapsed_ms,
+                processed_artifact=result.output_artifact,
             ),
             metrics=[*metric_names, "processing_time_ms"],
         )
@@ -455,22 +461,53 @@ class OptimizationEngine:
             supervised_score = sm["f1"]
             notes.append("Supervised mask metrics enabled (precision/recall/f1/iou/dice).")
         elif ground_truth_boxes:
-            pred_boxes = extract_boxes_from_mask(result.output_image)
-            dm = detection_metrics(pred_boxes, ground_truth_boxes)
-            dm["ap50"] = dm.pop("map")
+            from app.core.artifacts.kinds import ArtifactKind
+
+            if (
+                result.output_artifact.kind == ArtifactKind.DETECTIONS
+                and result.output_artifact.detections
+            ):
+                pred_boxes = [
+                    BBox(
+                        x=d.x,
+                        y=d.y,
+                        w=d.w,
+                        h=d.h,
+                        label=d.class_id,
+                        confidence=d.score,
+                    )
+                    for d in result.output_artifact.detections
+                ]
+            else:
+                pred_boxes = extract_boxes_from_mask(result.output_image)
+            dm = detection_metrics(pred_boxes, ground_truth_boxes, class_aware_matching=True)
             metrics.update(
                 {
                     f"gt_{k}": v
                     for k, v in dm.items()
-                    if k in {"precision", "recall", "f1", "ap50", "mean_iou"}
+                    if k in {"precision", "recall", "f1", "ap50", "ap75", "coco_map", "mean_iou"}
+                    and isinstance(v, (int, float))
                 }
             )
-            metrics.update(dm)
-            supervised_score = dm["f1"]
-            notes.append("Supervised bbox metrics enabled (precision/recall/f1/AP@0.5).")
+            for key in ("precision", "recall", "f1", "ap50", "ap75", "coco_map", "mean_iou", "map"):
+                if key in dm and isinstance(dm[key], (int, float)):
+                    metrics[key] = float(dm[key])
+            supervised_score = float(dm["f1"])
+            notes.append("Supervised bbox metrics enabled (class-aware AP@0.5/0.75/COCO).")
 
-        scores = objective_scores(metrics, goal)
-        base = weighted_score(scores, weights)
+        # Rebuild evaluation metrics dict for scoring (include supervised keys)
+        evaluation.metrics.update(
+            {k: v for k, v in metrics.items() if isinstance(v, (int, float))}
+        )
+        bundle = build_score_bundle(
+            evaluation=evaluation,
+            goal=goal,
+            weights=weights,
+            has_clean_reference=False,
+            has_supervised_gt=supervised_score is not None,
+        )
+        scores = dict(bundle.normalized_scores)
+        base = bundle.final_score if bundle.final_score is not None else 0.0
         if supervised_score is not None:
             blend = min(max(supervised_blend, 0.0), 1.0)
             score = (1.0 - blend) * base + blend * (supervised_score * 100.0)
@@ -478,6 +515,7 @@ class OptimizationEngine:
         else:
             score = base
 
+        evaluation.scoring = bundle.to_dict()
         return CandidateRecord(
             name=name,
             template=list(template),
@@ -497,6 +535,9 @@ class OptimizationEngine:
             weighted_score=float(score),
             evaluation_result=evaluation.to_dict(),
             notes=notes,
+            candidate_label=bundle.candidate_label,
+            scoring=bundle.to_dict(),
+            output_artifact_meta=result.output_artifact.to_metadata_dict(),
         )
 
     def _build_trials(

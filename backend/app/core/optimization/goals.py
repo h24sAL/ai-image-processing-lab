@@ -37,6 +37,7 @@ class GoalDefinition:
     schema_version: int = 2
     profile: str = "heuristic"
     objective_aliases: dict[str, str] = field(default_factory=dict)
+    evaluation_domain: str = "image_quality"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -59,6 +60,7 @@ class GoalDefinition:
             "schema_version": self.schema_version,
             "profile": self.profile,
             "objective_aliases": dict(self.objective_aliases),
+            "evaluation_domain": self.evaluation_domain,
         }
 
 
@@ -222,6 +224,7 @@ _register(
             "processing_speed": 0.10,
         },
         profile="reference_aware",
+        evaluation_domain="denoising",
         pipeline_templates=(
             ("median",),
             ("gaussian",),
@@ -253,6 +256,7 @@ _register(
             "noise_control": 0.15,
         },
         profile="reference_aware",
+        evaluation_domain="image_quality",
         pipeline_templates=(
             ("clahe",),
             ("histogram_equalization",),
@@ -285,6 +289,7 @@ _register(
             "noise_control": 0.20,
         },
         profile="reference_aware",
+        evaluation_domain="image_quality",
         pipeline_templates=(
             ("bilateral", "clahe"),
             ("median", "clahe"),
@@ -321,6 +326,7 @@ _register(
             "processing_speed": 0.10,
         },
         objective_aliases={"edge_accuracy": "edge_density"},
+        evaluation_domain="edge",
         pipeline_templates=(
             ("grayscale", "gaussian", "canny"),
             ("grayscale", "median", "clahe", "canny"),
@@ -350,6 +356,7 @@ _register(
             "noise_control": 0.25,
             "processing_speed": 0.10,
         },
+        evaluation_domain="binary_mask",
         pipeline_templates=(
             ("grayscale", "gaussian", "otsu"),
             ("grayscale", "median", "otsu"),
@@ -382,6 +389,7 @@ _register(
             "continuity": 0.20,
             "noise_control": 0.20,
         },
+        evaluation_domain="segmentation",
         pipeline_templates=(
             ("grayscale", "clahe", "gaussian"),
             ("grayscale", "bilateral", "clahe"),
@@ -411,6 +419,7 @@ _register(
             "noise_control": 0.20,
             "text_regions": 0.30,
         },
+        evaluation_domain="ocr",
         pipeline_templates=(
             ("grayscale", "clahe", "ocr_binarize"),
             ("grayscale", "median", "clahe", "ocr_binarize"),
@@ -440,6 +449,7 @@ _register(
             "edges": 0.20,
             "edge_preservation": 0.20,
         },
+        evaluation_domain="detection",
         pipeline_templates=(
             ("bilateral", "clahe"),
             ("median", "clahe"),
@@ -469,6 +479,7 @@ _register(
             "contrast": 0.20,
             "noise_control": 0.20,
         },
+        evaluation_domain="segmentation",
         pipeline_templates=(
             ("bilateral", "kmeans_segmentation"),
             ("nlm_denoise", "kmeans_segmentation"),
@@ -499,6 +510,7 @@ _register(
             "sharpness": 0.10,
         },
         profile="reference_aware",
+        evaluation_domain="denoising",
         pipeline_templates=(
             ("nlm_denoise",),
             ("nlm_denoise", "clahe"),
@@ -529,6 +541,7 @@ _register(
             "noise_control": 0.20,
         },
         objective_aliases={"detections": "detection_coverage"},
+        evaluation_domain="detection",
         pipeline_templates=(
             ("nlm_denoise", "clahe", "contour_detection"),
             ("bilateral", "clahe", "contour_detection"),
@@ -571,6 +584,7 @@ _register(
             "structure": 0.15,
             "noise_control": 0.15,
         },
+        evaluation_domain="vessel",
         pipeline_templates=(
             ("clahe", "vessel_enhance", "otsu"),
             ("clahe", "frangi_vessel", "otsu"),

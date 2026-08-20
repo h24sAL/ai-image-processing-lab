@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class ParameterDefinitionSchema(BaseModel):
@@ -74,8 +74,9 @@ class EvaluationSchema(BaseModel):
     metrics: dict[str, float] = Field(default_factory=dict)
     metric_details: dict[str, dict[str, Any]] = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
-    schema_version: int = 1
+    schema_version: int = 3
     context_metadata: dict[str, Any] = Field(default_factory=dict)
+    scoring: dict[str, Any] = Field(default_factory=dict)
 
 
 class PipelineRunResponse(BaseModel):
@@ -84,6 +85,8 @@ class PipelineRunResponse(BaseModel):
     steps: list[StepResultSchema]
     intermediate_base64: list[str] = Field(default_factory=list)
     evaluation: EvaluationSchema | None = None
+    schema_version: int = 3
+    output_artifact: dict[str, Any] | None = None
 
 
 class CandidatePipelineSchema(BaseModel):
@@ -155,6 +158,8 @@ class OptimizeCandidateSchema(BaseModel):
     weighted_score: float
     is_pareto_optimal: bool = False
     error: str | None = None
+    candidate_label: str = "Heuristic Candidate"
+    scoring: dict[str, Any] = Field(default_factory=dict)
 
 
 class AIRecommendationSchema(BaseModel):
@@ -357,19 +362,45 @@ class StudyCreateRequest(BaseModel):
     metrics: list[str] = Field(default_factory=list)
     weights: dict[str, float] = Field(default_factory=dict)
     seeds: list[int] = Field(default_factory=lambda: [42])
+    optimizer_seeds: list[int] | None = None
+    split_seed: int | None = None
     split_policy: SplitPolicySchema = Field(default_factory=SplitPolicySchema)
     max_candidates: int = Field(default=6, ge=1, le=40)
     max_trials_per_template: int = Field(default=3, ge=1, le=40)
-    preview_max_side: int | None = Field(default=512, ge=64, le=4096)
+    preview_max_side: int | None = None
     full_res_refine: bool = True
+    profile: str = "research_exact"
     notes: str = ""
     tags: list[str] = Field(default_factory=list)
+    evaluation_config: dict[str, Any] = Field(default_factory=dict)
+    evaluation_domain: str | None = None
+
+    @model_validator(mode="after")
+    def _check_preview_max_side(self) -> "StudyCreateRequest":
+        if self.preview_max_side is not None and not (64 <= self.preview_max_side <= 4096):
+            raise ValueError("preview_max_side must be between 64 and 4096")
+        return self
 
 
 class StudyPatchRequest(BaseModel):
     name: str | None = None
     notes: str | None = None
     tags: list[str] | None = None
+    weights: dict[str, float] | None = None
+    metrics: list[str] | None = None
+    strategy: str | None = None
+    max_candidates: int | None = None
+    max_trials_per_template: int | None = None
+    evaluation_config: dict[str, Any] | None = None
+    evaluation_domain: str | None = None
+    allow_research_from_test: bool | None = None
+    status: str | None = None
+    profile: str | None = None
+    preview_max_side: int | None = None
+    split_policy: SplitPolicySchema | None = None
+    seeds: list[int] | None = None
+    optimizer_seeds: list[int] | None = None
+    split_seed: int | None = None
 
 
 class StudySummarySchema(BaseModel):
@@ -380,24 +411,34 @@ class StudySummarySchema(BaseModel):
     strategy: str
     created_at: str | None = None
     status: str = "draft"
+    lifecycle_state: str = "DRAFT"
+    profile: str = "research_exact"
+    version: int = 1
     tags: list[str] = Field(default_factory=list)
     notes: str = ""
     run_count: int = 0
+    lock_test_results: bool = False
+    test_evaluated: bool = False
+    evaluation_domain: str | None = None
 
 
 class StudyDetailSchema(StudySummarySchema):
     metrics: list[str] = Field(default_factory=list)
     weights: dict[str, float] = Field(default_factory=dict)
     seeds: list[int] = Field(default_factory=list)
+    optimizer_seeds: list[int] | None = None
+    split_seed: int | None = None
     split_policy: SplitPolicySchema = Field(default_factory=SplitPolicySchema)
     max_candidates: int = 6
     max_trials_per_template: int = 3
-    preview_max_side: int | None = 512
+    preview_max_side: int | None = None
     full_res_refine: bool = True
+    evaluation_config: dict[str, Any] = Field(default_factory=dict)
 
 
 class StudyRunRequestSchema(BaseModel):
     rerun_from_manifest: str | None = None
+    force_research_from_test: bool = False
 
 
 class DependencyVersionSchema(BaseModel):

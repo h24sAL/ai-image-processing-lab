@@ -267,7 +267,7 @@ export function OptimizationPanel({
             <>
               <div className="optimize-summary">
                 <div>
-                  <dt>Best</dt>
+                  <dt>{result.candidates[0]?.candidate_label === "Heuristic Candidate" || (result.candidates[0]?.scoring?.profile === "heuristic") ? "Heuristic Candidate" : "Top Candidate"}</dt>
                   <dd>{result.best_by_weighted_score ?? "-"}</dd>
                 </div>
                 <div>
@@ -310,6 +310,7 @@ export function OptimizationPanel({
                   >
                     <header>
                       <h3>
+                        {c.candidate_label ? `${c.candidate_label} · ` : ""}
                         {c.name}
                         {c.is_pareto_optimal ? " · Pareto" : ""}
                         {c.name === result.ai_recommendation?.recommended_candidate

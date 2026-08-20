@@ -1,4 +1,5 @@
-# Single-server launcher: build UI if needed, run uvicorn, open browser.
+# Single-server launcher: build UI if needed, start worker + API.
+# API exit does NOT kill the Study worker (P0-5). Use .\stop-lab.ps1 for full shutdown.
 # Optional: -Lan binds 0.0.0.0 and prints LAN IP (same Wi-Fi / LAN only — not internet).
 param(
     [switch]$Lan
@@ -11,6 +12,11 @@ $Frontend = Join-Path $Root "frontend"
 $DistIndex = Join-Path $Frontend "dist\index.html"
 $VenvPython = Join-Path $Backend ".venv\Scripts\python.exe"
 $VenvActivate = Join-Path $Backend ".venv\Scripts\Activate.ps1"
+$DataDir = Join-Path $Backend "data"
+$WorkerPidFile = Join-Path $DataDir "study_worker.pid"
+$ApiPidFile = Join-Path $DataDir "api.pid"
+
+. (Join-Path $Root "lab-process.ps1")
 
 function Test-FrontendNeedsBuild {
     if (-not (Test-Path $DistIndex)) { return $true }
@@ -49,9 +55,29 @@ function Get-LanIPv4 {
     return $null
 }
 
+function Invoke-ResearchPreflight {
+    Write-Host "Running research dependency preflight..."
+    Push-Location $Backend
+    try {
+        & $VenvPython -m app.services.research_preflight
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host ""
+            Write-Host "Preflight failed. Missing research packages (e.g. pycocotools)." -ForegroundColor Yellow
+            Write-Host "Install then re-run:" -ForegroundColor Yellow
+            Write-Host "  $VenvPython -m pip install -r requirements.txt"
+            Write-Host "  # or: $VenvPython -m pip install -r requirements-research.txt"
+            Write-Error "Research dependencies missing (see preflight output above)."
+        }
+    } finally {
+        Pop-Location
+    }
+}
+
 if (-not (Test-Path $VenvPython)) {
     Write-Error "Missing backend\.venv. Create it: cd backend; python -m venv .venv; .\.venv\Scripts\activate; pip install -r requirements.txt"
 }
+
+Invoke-ResearchPreflight
 
 if (Test-FrontendNeedsBuild) {
     Write-Host "Building frontend (dist missing or stale)..."
@@ -92,12 +118,41 @@ if ($Lan) {
     Start-Process "http://127.0.0.1:8000/"
 }
 
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+
 Push-Location $Backend
 try {
     if (Test-Path $VenvActivate) {
         . $VenvActivate
     }
-    & $VenvPython -m uvicorn app.main:app --host $hostBind --port 8000
+    $existingWorker = Get-LiveStudyWorker $WorkerPidFile
+    $worker = $null
+    if ($existingWorker) {
+        Write-Host "Reusing live Study worker PID=$($existingWorker.ProcessId) (single-worker; not starting a second)." -ForegroundColor Green
+    } else {
+        Write-Host "Starting Study Job worker (python -m app.workers.study_worker)..."
+        $worker = Start-Process -FilePath $VenvPython -ArgumentList @("-m", "app.workers.study_worker") `
+            -WorkingDirectory $Backend -PassThru -WindowStyle Minimized
+        Set-Content -Path $WorkerPidFile -Value $worker.Id -Encoding ascii
+        Write-Host "Worker PID=$($worker.Id) written to backend\data\study_worker.pid (survives API exit)"
+    }
+    Write-Host "Stop worker: .\stop-lab.ps1  OR  Ctrl+C on a .\start-worker.ps1 window"
+    Write-Host "Starting API (uvicorn). Closing/stopping API will NOT kill the worker."
+    try {
+        $api = Start-Process -FilePath $VenvPython `
+            -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", $hostBind, "--port", "8000") `
+            -WorkingDirectory $Backend -PassThru -NoNewWindow
+        Set-Content -Path $ApiPidFile -Value $api.Id -Encoding ascii
+        Wait-Process -Id $api.Id
+    } finally {
+        if (Test-Path $ApiPidFile) { Remove-Item $ApiPidFile -Force -ErrorAction SilentlyContinue }
+        # P0-5: do NOT Stop-Process the worker here — jobs must survive API restart.
+        if ($worker -and -not $worker.HasExited) {
+            Write-Host "API stopped; Study worker PID=$($worker.Id) still running (use .\stop-lab.ps1 to stop)." -ForegroundColor Yellow
+        } elseif ($existingWorker) {
+            Write-Host "API stopped; Study worker PID=$($existingWorker.ProcessId) still running (use .\stop-lab.ps1 to stop)." -ForegroundColor Yellow
+        }
+    }
 } finally {
     Pop-Location
 }

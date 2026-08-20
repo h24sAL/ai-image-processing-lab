@@ -243,22 +243,97 @@ def _mask_metric(name: str) -> MetricEvaluator:
     def _inner(ctx: EvaluationContext) -> float:
         if ctx.mask_ground_truth is None:
             raise ValueError("mask_ground_truth is required")
-        return float(mask_metrics(ctx.processed_image, ctx.mask_ground_truth)[name])
+        cfg = ctx.evaluation_config
+        raw = mask_metrics(
+            ctx.processed_image,
+            ctx.mask_ground_truth,
+            threshold=cfg.mask_threshold,
+            foreground_polarity=cfg.foreground_polarity,
+            ignore_label=cfg.ignore_label,
+            roi_mask=cfg.roi_mask,
+            spatial_transform=cfg.spatial_transform,
+            empty_gt_policy=cfg.empty_ground_truth_policy,
+        )
+        if raw.get("status") == "unavailable":
+            raise ValueError(str(raw.get("reason") or raw.get("skip_reason") or "unavailable"))
+        value = raw.get(name)
+        if value is None:
+            raise ValueError("empty_gt_foreground: excluded from metric")
+        return float(value)
 
     return _inner
 
 
+def _pred_boxes_from_context(ctx: EvaluationContext) -> list:
+    from app.core.artifacts.kinds import ArtifactKind
+    from app.core.evaluation.supervised import BBox, extract_boxes_from_mask
+
+    artifact = ctx.processed_artifact
+    if artifact is not None and artifact.kind == ArtifactKind.DETECTIONS and artifact.detections:
+        return [
+            BBox(
+                x=d.x,
+                y=d.y,
+                w=d.w,
+                h=d.h,
+                label=d.class_id,
+                confidence=d.score,
+            )
+            for d in artifact.detections
+        ]
+    return extract_boxes_from_mask(ctx.processed_image)
+
+
 def _bbox_metric(name: str) -> MetricEvaluator:
-    from app.core.evaluation.supervised import extract_boxes_from_mask
+    def _inner(ctx: EvaluationContext) -> float:
+        if ctx.bbox_ground_truth is None:
+            raise ValueError("bbox_ground_truth is required")
+        cfg = ctx.evaluation_config
+        pred_boxes = _pred_boxes_from_context(ctx)
+        raw = detection_metrics(
+            pred_boxes,
+            ctx.bbox_ground_truth,
+            iou_threshold=0.5,
+            class_aware_matching=cfg.class_aware_matching,
+            iou_thresholds=cfg.bbox_iou_thresholds,
+            coco_iou_thresholds=cfg.coco_iou_thresholds,
+            empty_gt_policy=cfg.empty_ground_truth_policy,
+        )
+        if raw.get("status") == "unavailable":
+            raise ValueError(str(raw.get("reason") or raw.get("skip_reason") or "unavailable"))
+        value = raw.get(name)
+        if value is None:
+            raise ValueError("empty_ground_truth: excluded from AP")
+        if name == "ap50":
+            return float(raw["ap50"])
+        return float(value)
+
+    return _inner
+
+
+def _dataset_coco_metric(key: str) -> MetricEvaluator:
+    """Read official SplitDetectionAccumulator fields from context.dataset_detection_metrics."""
 
     def _inner(ctx: EvaluationContext) -> float:
-        if not ctx.bbox_ground_truth:
-            raise ValueError("bbox_ground_truth is required")
-        pred_boxes = extract_boxes_from_mask(ctx.processed_image)
-        raw = detection_metrics(pred_boxes, ctx.bbox_ground_truth)
-        if name == "ap50":
-            return float(raw["map"])
-        return float(raw[name])
+        data = ctx.dataset_detection_metrics
+        if not data:
+            raise ValueError(
+                "dataset_detection_metrics required for official COCO AP "
+                "(run SplitDetectionAccumulator on the split first)"
+            )
+        if data.get("status") != "ok":
+            raise ValueError(
+                str(data.get("reason") or "dataset_detection_metrics unavailable")
+            )
+        if data.get("backend") != "pycocotools_cocoeval":
+            raise ValueError(
+                f"dataset_detection_metrics backend={data.get('backend')!r} "
+                "is not official pycocotools_cocoeval"
+            )
+        value = data.get(key)
+        if value is None:
+            raise ValueError(f"dataset COCO metric {key} unavailable")
+        return float(value)
 
     return _inner
 
@@ -316,14 +391,15 @@ def get_metric_registry() -> MetricRegistry:
     )
     registry.register(
         MetricDefinition(
-            id="edge_density",
+            id="proxy_edge_density",
             label="Edge Density",
             kind="diagnostic",
             direction="maximize",
             evaluator=_edge_density,
             nominal_range=(0.0, 1.0),
-            implementation_version=2,
-            note="Diagnostic edge coverage; not edge accuracy.",
+            implementation_version=3,
+            note="Proxy/diagnostic edge coverage; not edge accuracy.",
+            legacy_aliases=("edge_density",),
         )
     )
     registry.register(
@@ -384,39 +460,41 @@ def get_metric_registry() -> MetricRegistry:
     )
     registry.register(
         MetricDefinition(
-            id="region_count",
+            id="proxy_region_count",
             label="Region Count",
             kind="diagnostic",
             direction="target",
             evaluator=_region_count,
             nominal_range=(0.0, 10.0),
-            implementation_version=2,
-            note="Diagnostic region complexity; not segmentation quality.",
+            implementation_version=3,
+            note="Proxy/diagnostic region complexity; not segmentation quality.",
+            legacy_aliases=("region_count",),
         )
     )
     registry.register(
         MetricDefinition(
-            id="diagnostic_detection_coverage",
+            id="proxy_diagnostic_detection_coverage",
             label="Diagnostic Detection Coverage",
             kind="diagnostic",
             direction="maximize",
             evaluator=_detection_coverage,
             nominal_range=(0.0, 1.0),
-            implementation_version=2,
-            note="Diagnostic contour/edge coverage; not detection accuracy.",
-            legacy_aliases=("detection_density",),
+            implementation_version=3,
+            note="Proxy/diagnostic contour coverage; not detection accuracy.",
+            legacy_aliases=("diagnostic_detection_coverage", "detection_density"),
         )
     )
     registry.register(
         MetricDefinition(
-            id="text_region_density",
+            id="proxy_text_region_density",
             label="Text Region Coverage",
             kind="diagnostic",
             direction="maximize",
             evaluator=_text_region_density,
             nominal_range=(0.0, 1.0),
-            implementation_version=2,
-            note="Diagnostic text-like coverage; not OCR accuracy.",
+            implementation_version=3,
+            note="Proxy/diagnostic text-like coverage; not OCR accuracy.",
+            legacy_aliases=("text_region_density",),
         )
     )
     registry.register(
@@ -482,14 +560,94 @@ def get_metric_registry() -> MetricRegistry:
     registry.register(
         MetricDefinition(
             id="ap50",
-            label="AP@0.5",
+            label="AP@0.5 (per-image diagnostic proxy; research primary is dataset coco_ap50)",
             kind="supervised",
             direction="maximize",
             evaluator=_bbox_metric("ap50"),
             nominal_range=(0.0, 1.0),
             required_references=("bbox_ground_truth",),
-            implementation_version=2,
-            legacy_aliases=("map",),
+            implementation_version=4,
+            legacy_aliases=("map", "ap50_image_proxy"),
+            note=(
+                "Diagnostic per-image AP@0.5 (FP/FN/IoU). "
+                "Research primary is dataset-level coco_ap50 via pycocotools COCOeval."
+            ),
+        )
+    )
+    registry.register(
+        MetricDefinition(
+            id="ap75",
+            label="AP@0.75 (per-image diagnostic proxy; research primary is dataset coco_ap75)",
+            kind="supervised",
+            direction="maximize",
+            evaluator=_bbox_metric("ap75"),
+            nominal_range=(0.0, 1.0),
+            required_references=("bbox_ground_truth",),
+            implementation_version=4,
+            legacy_aliases=("ap75_image_proxy",),
+            note=(
+                "Diagnostic per-image AP@0.75. "
+                "Research primary is dataset-level coco_ap75 via pycocotools COCOeval."
+            ),
+        )
+    )
+    registry.register(
+        MetricDefinition(
+            id="coco_map",
+            label=(
+                "AP@[.50:.95] per-image proxy (not dataset COCOeval); "
+                "research primary is dataset-level coco_ap only"
+            ),
+            kind="supervised",
+            direction="maximize",
+            evaluator=_bbox_metric("coco_map"),
+            nominal_range=(0.0, 1.0),
+            required_references=("bbox_ground_truth",),
+            implementation_version=4,
+            legacy_aliases=("coco_map_image_proxy",),
+            note=(
+                "In-house per-image mean over IoU thresholds — not bit-identical to "
+                "pycocotools dataset COCOeval. Research primary metric id is coco_ap."
+            ),
+        )
+    )
+    registry.register(
+        MetricDefinition(
+            id="coco_ap",
+            label="COCO AP@[.50:.95] (dataset-level pycocotools COCOeval)",
+            kind="supervised",
+            direction="maximize",
+            evaluator=_dataset_coco_metric("AP"),
+            nominal_range=(0.0, 1.0),
+            required_references=("dataset_detection_metrics",),
+            implementation_version=1,
+            note="Official dataset-level stats[0] from SplitDetectionAccumulator.",
+        )
+    )
+    registry.register(
+        MetricDefinition(
+            id="coco_ap50",
+            label="COCO AP50 (dataset-level pycocotools COCOeval)",
+            kind="supervised",
+            direction="maximize",
+            evaluator=_dataset_coco_metric("AP50"),
+            nominal_range=(0.0, 1.0),
+            required_references=("dataset_detection_metrics",),
+            implementation_version=1,
+            note="Official dataset-level stats[1] from SplitDetectionAccumulator.",
+        )
+    )
+    registry.register(
+        MetricDefinition(
+            id="coco_ap75",
+            label="COCO AP75 (dataset-level pycocotools COCOeval)",
+            kind="supervised",
+            direction="maximize",
+            evaluator=_dataset_coco_metric("AP75"),
+            nominal_range=(0.0, 1.0),
+            required_references=("dataset_detection_metrics",),
+            implementation_version=1,
+            note="Official dataset-level stats[2] from SplitDetectionAccumulator.",
         )
     )
     registry.register(
